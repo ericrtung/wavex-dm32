@@ -7,6 +7,12 @@ sim=${SIM:-build/sim}; fails=0; n=0
 check() { n=$((n+1)); got=$(SIM_FLASH=/nonexistent SIM_FLICKER=1 SIM_POKE="${3:-}" $sim "$2" /tmp/flicker_test.rgb565 | tail -1)
 	case "$got" in "flicker: 0 pixels"*) echo "ok   $1";; *) echo "FAIL $1: $got"; fails=$((fails+1));; esac; }
 check "home, no GPS" "t:4000"
+scroll="watchkeys up down down down down down down up up up up up"
+check "Settings, scroll and wrap" "open:25 $scroll"
+check "Settings submenu" "open:25 ok $scroll"
+check "Tools, scroll and wrap" "open:18 $scroll"
+check "Channels, scroll and wrap" "open:5 $scroll"
+check "Zones, checked and unchecked" "open:4 watchkeys down up" "x26=1,m0=145500000"
 check "home with a fix (the GPS card each second)" "gps t:4000"
 check "home, transmitting and back" "PTT t:2000 PTTUP t:1500"
 check "home, scanning" "# t:3000"

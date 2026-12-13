@@ -212,7 +212,7 @@ static void gw_key(int k)
 			gw_draw(1); return;
 		}
 		if (k == K_OK) { gw_pick = lst_i; gw_typed = 0; gw_v = 2; mt_tap = -1; gw_draw(1); return; }
-		if (list_key(k)) gw_draw(1);
+		list_key(k);
 		return;
 	}
 	if (gw_v == 2) {
@@ -265,7 +265,7 @@ static void gw_key(int k)
 	}
 	if (!gw_nrows) return;
 	if (k == K_OK) { gw_choose(); return; }
-	if (list_key(k)) gw_draw(1);
+	list_key(k);
 }
 static int gw_back(void)		// 1 when Back stayed in the app
 {

@@ -27,7 +27,7 @@ void disp_window(int x, int y, int w, int h) { wx = x; wy = y; ww = w; wh = h; c
 // before the text) is one the real panel shows blinking
 static color_t fl_before[LCD_H][LCD_W], fl_first[LCD_H][LCD_W];
 static uint8_t fl_n[LCD_H][LCD_W];
-static int fl_on; static long fl_px, fl_ticks;
+static int fl_on, fl_keys; static long fl_px, fl_ticks;
 static void fl_begin(void) { if (fl_on) { memcpy(fl_before, fb, sizeof fb); memset(fl_n, 0, sizeof fl_n); } }
 static void fl_end(void)
 {
@@ -288,7 +288,12 @@ int main(int argc, char **argv)
 			}
 			if (!strncmp(t, "rx:", 3)) { rv.rx = 1; rv.level = (uint8_t)atoi(t + 3); ui_redraw(); continue; }
 			int k = key_of(t);
-			if (k) ui_key(k);
+			if (!strcmp(t, "watchkeys")) { fl_keys = 1; continue; }
+			if (k) {
+				if (fl_keys) fl_begin();
+				ui_key(k);
+				if (fl_keys) fl_end();
+			}
 			// a key that can wait to see whether it is held (the side keys, P1 / P2) acts when it is let go: one tick
 			// with no key down, so that "sk1 sk1 sk1" is three presses as on the radio and not one held key
 			if (k == K_SK1 || k == K_SK2 || k == K_P1 || k == K_P2) { radio_tick(10); ui_tick(10); }

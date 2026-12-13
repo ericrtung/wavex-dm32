@@ -71,7 +71,10 @@ static int aprs_sym(int x, int y, char t, char c, color_t bg)	// top left corner
 	}
 	return 1;
 }
-static void aprs_row_icon(int i, int x, int y, color_t bg) { if (i < nstations) aprs_sym(x, y, stations[i].sym_t, stations[i].sym_c, bg); }
+static void aprs_row_icon(int i, int x, int y, color_t bg)
+{
+	if (i >= nstations || !aprs_sym(x, y, stations[i].sym_t, stations[i].sym_c, bg)) gfx_fill(x, y, APRS_SYM_N, APRS_SYM_N, bg);
+}
 
 // ---- the list ----
 static void aprs_row(int i, char *a, char *b)
@@ -867,7 +870,7 @@ static void aprs_key(int k)
 			if (lst_i == ASU_FEC) { toast(aprs_cfg.fec == FEC_AX25 ? "Plain AX.25: every APRS radio reads it" : aprs_cfg.fec == FEC_IL2P ? "IL2P: only IL2P stations read it" : "FX.25: AX.25 radios still read it"); }
 			return;
 		}
-		if (list_key(k)) aprs_setup_draw();
+		list_key(k);
 		return;
 	}
 	// the list
@@ -880,7 +883,7 @@ static void aprs_key(int k)
 	if (k == K_HASH) { saved.beacon = (uint8_t)((saved.beacon + 1) % 6); settings_dirty(); aprs_draw(); return; }
 	if (k == K_P2) { const char *w = radio_beacon(); aprs_draw(); toast(w); return; }
 	if (k == K_OK && lst_n) { aprs_info_i = lst_i; aprs_v = AV_INFO; aprs_draw(); return; }
-	if (list_key(k)) aprs_draw();
+	list_key(k);
 }
 
 // a message came in with the messages not on the screen: a banner (as Text's)

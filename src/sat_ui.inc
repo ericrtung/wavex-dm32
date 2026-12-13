@@ -330,7 +330,7 @@ static void sats_key(int k)
 			sat_base = 0; trk_n = 0; sat_nxi = -1; sat_nx[0].state = sat_nx[1].state = 0;
 			sats_draw(); return;
 		}
-		if (list_key(k)) sats_draw();
+		list_key(k);
 		return;
 	}
 	look_t L;

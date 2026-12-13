@@ -194,7 +194,7 @@ static void ched_key(int k)
 	int f = lst_i;
 	if (k == K_BACK) { if (ed_typing) { int n = (int)strlen(ed_buf); if (n) ed_buf[n - 1] = 0; else ed_typing = 0; list_row(f); return; } ched_leave(1); return; }
 	if (k == K_STAR && !ed_typing) { ched_leave(0); toast("Not changed"); return; }
-	if (k == K_UP || k == K_DOWN) { ched_commit_typing(); if (list_key(k)) ched_draw(); else list_row(f); return; }
+	if (k == K_UP || k == K_DOWN) { ched_commit_typing(); list_key(k); return; }
 	if (ed_typing && k == K_OK) { ched_commit_typing(); list_row(f); return; }
 	if (k >= K_0 && k <= K_9) {
 		if (f == EF_NAME) { if (!ed_typing) { ed_typing = 1; ed_buf[0] = 0; mt_tap = -1; } multitap(ed_buf, 13, k); list_row(f); return; }

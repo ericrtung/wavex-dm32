@@ -2012,13 +2012,31 @@ static row_fn lst_row;
 static void (*lst_icon)(int i, int x, int y, color_t bg);	// APRS+: a picture at the left of each row (0 none)
 static int lst_icon_w;
 // 1.5 (Discord, Eric): a thin chevron for "more", in place of the font's ">": 6 x 11 pixels, each with its alpha (0-15)
-static void chevron(int x, int y, color_t c, color_t bg)
+static void chevron_row(color_t *row, int line, color_t fg, color_t bg)
 {
 	static const uint32_t a[11] = { 0x150000, 0x5f6000, 0x0bf400, 0x01ce20, 0x002ec1, 0x0007f6, 0x002ec1, 0x01ce20, 0x0bf400, 0x5f6000, 0x150000 };
-	color_t row[6];
-	for (int j = 0; j < 11; j++) {
-		for (int k = 0; k < 6; k++) row[k] = gfx_blend(c, bg, (a[j] >> (20 - 4 * k)) & 15);
-		gfx_row(x, y + j, row, 6);
+	for (int k = 0; k < 6; k++) row[k] = gfx_blend(fg, bg, (a[line] >> (20 - 4 * k)) & 15);
+}
+static void menu_line(color_t *row, int line, int height, int first, int last, int selected)
+{
+	int bottom = height - 1 - line;
+	int edge = first && line < 14 ? line : last ? bottom : 14;
+	gfx_round_row(row, 208, 14, edge, C_CARD, C_BG);
+	if (selected && line >= 2 && bottom >= 2)
+		gfx_round_row(row + 2, 204, 12, (line < bottom ? line : bottom) - 2, C_SELBG, C_CARD);
+}
+static void menu_separator(int y, int start, int visible)
+{
+	gfx_fill(start, y, 206 - start, 1, visible ? C_SEP : C_CARD);
+}
+static void settings_icon_line(color_t *row, int line, int icon, color_t col, color_t bg)
+{
+	gfx_round_row(row, 30, 8, line < 15 ? line : 29 - line, col, bg);
+	if (line < 5 || line >= 5 + ICON_SMALL) return;
+	const uint8_t *mask = icons_small[icon] + (line - 5) * (ICON_SMALL / 2);
+	for (int k = 0; k < ICON_SMALL; k++) {
+		uint8_t bits = mask[k / 2];
+		row[5 + k] = gfx_blend(C_WHITE, col, (k & 1) ? bits & 15 : bits >> 4);
 	}
 }
 static void list_row(int i)
@@ -2030,36 +2048,60 @@ static void list_row(int i)
 	char a[64], b[64];	// 1.3: room to spare (24 each was enough only by a few characters for some rows)
 	a[0] = b[0] = 0;
 	lst_row(i, a, b);
-	gfx_round_tb(6, y, 208, LROW_H, 14, C_CARD, C_BG, r == 0, last);
-	if (sel) gfx_round(8, y + 2, 204, LROW_H - 4, 12, C_SELBG, C_CARD);
 	color_t nc = SEL_TX(i < 32 && (lst_dim >> i & 1) ? C_DIM : C_TEXT, sel);
 	int more = b[0] == '>' && !b[1], wb = more ? 6 : gfx_text_w(&f_small, b), tx = 16;	// 1.5: ">" is the chevron
-	if (lst_icon) { lst_icon(i, 14, y + (LROW_H - lst_icon_w) / 2, bg); tx = 14 + lst_icon_w + 6; }
-	if (!lst_small && gfx_text_w(&f_med, a) + wb + 14 <= 204 - tx) gfx_text(&f_med, tx, y + 10, a, nc, bg);
-	else gfx_text(&f_small, tx, y + 12, a, nc, bg);	// long: the smaller font so the two never meet
-	if (more) chevron(198, y + (LROW_H - 11) / 2, sel ? C_SELTX : C_DIM, bg);
-	else gfx_text_r(&f_small, 204, y + 12, b, sel ? C_SELTX : C_DIM, bg);
-	if (!sel && !last && i + 1 != lst_i) gfx_fill(16, y + LROW_H - 1, 190, 1, C_SEP);
+	int icon_top = (LROW_H - lst_icon_w) / 2;
+	if (lst_icon) tx = 14 + lst_icon_w + 6;
+	int med = !lst_small && gfx_text_w(&f_med, a) + wb + 14 <= 204 - tx;
+	color_t right = sel ? C_SELTX : C_DIM;
+	gfx_item_t items[2] = { { med ? &f_med : &f_small, tx, med ? 10 : 12, nc, a }, { &f_small, 204 - wb, 12, right, b } };
+	color_t row[208];
+	for (int line = 0; line < LROW_H; line++) {
+		menu_line(row, line, LROW_H, !r, last, sel);
+		gfx_text_row(row, 6, line, 208, items, more ? 1 : 2);
+		int arrow = line - (LROW_H - 11) / 2;
+		if (more && arrow >= 0 && arrow < 11) chevron_row(row + 192, arrow, right, bg);
+		if (line == LROW_H - 1 && !sel && !last && i + 1 != lst_i)
+			for (int px = 16; px < 206; px++) row[px - 6] = C_SEP;
+		if (lst_icon && line >= icon_top && line < icon_top + lst_icon_w) {
+			gfx_row(6, y + line, row, 8);
+			gfx_row(14 + lst_icon_w, y + line, row + 8 + lst_icon_w, 200 - lst_icon_w);
+		} else gfx_row(6, y + line, row, 208);
+	}
+	if (lst_icon) lst_icon(i, 14, y + icon_top, bg);
+}
+static void list_rows(void)
+{
+	for (int i = lst_top; i < lst_top + LROWS && i < lst_n; i++) list_row(i);
+}
+static void list_hint(const char *hint)
+{
+	gfx_text_box(&f_tiny, 0, LIST_Y + LROWS * LROW_H + 8, SAFE_W, f_tiny.h, SAFE_W / 2 - gfx_text_w(&f_tiny, hint) / 2, 0, hint, C_DIM, C_BG);
 }
 static void list_draw(const char *title, const char *hint)
 {
 	app_title(title);
-	int rows = lst_n - lst_top < LROWS ? lst_n - lst_top : LROWS;
-	if (rows > 0) gfx_round(6, LIST_Y, 208, rows * LROW_H, 14, C_CARD, C_BG);
-	for (int i = lst_top; i < lst_top + rows; i++) list_row(i);
-	gfx_text_c(&f_tiny, SAFE_W / 2, LIST_Y + LROWS * LROW_H + 8, hint, C_DIM, C_BG);
+	list_rows();
+	if (*hint) list_hint(hint);
 }
 static void empty_card(int icon, color_t col, const char *l1, const char *l2) { empty_card_at(LIST_Y, icon, col, l1, l2, 0); }
-static int list_key(int k)		// 1 when the whole list needs drawing again
+static int list_key(int k)
 {
 	int old = lst_i;
 	if (!lst_n) return 0;
 	if (k == K_DOWN) lst_i = (lst_i + 1) % lst_n;
 	else if (k == K_UP) lst_i = (lst_i + lst_n - 1) % lst_n;
 	else return 0;
-	if (lst_i < lst_top || lst_i >= lst_top + LROWS) { lst_top = lst_i < lst_top ? lst_i : lst_i - LROWS + 1; return 1; }
-	list_row(old); list_row(lst_i);
-	return 0;
+	if (old == lst_i) return 0;
+	if (lst_i < lst_top || lst_i >= lst_top + LROWS) {
+		lst_top = lst_i < lst_top ? lst_i : lst_i - LROWS + 1;
+		list_rows();
+	} else {
+		if (old > lst_top && old - 1 != lst_i) menu_separator(LIST_Y + (old - lst_top) * LROW_H - 1, 16, 1);
+		if (lst_i > lst_top && lst_i - 1 != old) menu_separator(LIST_Y + (lst_i - lst_top) * LROW_H - 1, 16, 0);
+		list_row(old); list_row(lst_i);
+	}
+	return 1;
 }
 static void list_set(int n, int sel, row_fn f)
 {
@@ -2103,13 +2145,17 @@ static void zone_row(int i, char *a, char *b)
 static void zone_tick_icon(int i, int x, int y, color_t bg)
 {
 	int z = i < zmap_n ? zmap[i] : 0;
-	if (radio_zone_ch(z)) {
-		gfx_round(x, y, ZTICK_W, ZTICK_W, 4, C_GREEN, bg);
-		for (int k = 0; k < 3; k++) gfx_fill(x + 3 + k, y + 7 + k, 2, 2, C_BG);		// the tick: a short stroke down,
-		for (int k = 0; k < 5; k++) gfx_fill(x + 6 + k, y + 8 - k, 2, 2, C_BG);		// a longer one up
-	} else {
-		gfx_round(x, y, ZTICK_W, ZTICK_W, 4, C_DIM, bg);
-		gfx_round(x + 2, y + 2, ZTICK_W - 4, ZTICK_W - 4, 3, bg, C_DIM);
+	int checked = radio_zone_ch(z);
+	color_t row[ZTICK_W];
+	for (int line = 0; line < ZTICK_W; line++) {
+		int edge = line < ZTICK_W / 2 ? line : ZTICK_W - 1 - line;
+		gfx_round_row(row, ZTICK_W, 4, edge, checked ? C_GREEN : C_DIM, bg);
+		if (!checked && edge >= 2) gfx_round_row(row + 2, ZTICK_W - 4, 3, edge - 2, bg, C_DIM);
+		if (checked) {
+			for (int k = 0; k < 3; k++) if (line == 7 + k || line == 8 + k) row[3 + k] = row[4 + k] = C_BG;
+			for (int k = 0; k < 5; k++) if (line == 8 - k || line == 9 - k) row[6 + k] = row[7 + k] = C_BG;
+		}
+		gfx_row(x, y + line, row, ZTICK_W);
 	}
 }
 static void zones_list_set(int sel) { list_set(zmap_n, sel, zone_row); lst_icon = zone_tick_icon; lst_icon_w = ZTICK_W; }
@@ -2142,12 +2188,16 @@ static void zren_draw(void)
 	gfx_text_c(&f_tiny, SAFE_W / 2, 262, "0-9: letters   #: delete", C_DIM, C_BG);
 	gfx_text_c(&f_tiny, SAFE_W / 2, 278, "OK: save   Back: leave it", C_DIM, C_BG);
 }
+static const char *zone_hint(void)
+{
+	int z = lst_n && lst_i < zmap_n ? zmap[lst_i] : -1;
+	return z >= 0 && zone_is_mine(z) ? (zdel_z == z ? "* again: delete this zone" : "OK 0tick #new *del 7name")
+		: z >= 0 && zone_is_codeplug(z) ? "OK open  0 tick  5 copy" : "OK open  0 tick  # new zone";
+}
 static void zones_draw(void)
 {
 	if (zr_on) { zren_draw(); return; }
-	int z = lst_n && lst_i < zmap_n ? zmap[lst_i] : -1;
-	list_draw("Zones", z >= 0 && zone_is_mine(z) ? (zdel_z == z ? "* again: delete this zone" : "OK 0tick #new *del 7name")
-		: z >= 0 && zone_is_codeplug(z) ? "OK open  0 tick  5 copy" : "OK open  0 tick  # new zone");
+	list_draw("Zones", zone_hint());
 }
 
 // ---- scan ----
@@ -2487,9 +2537,9 @@ static void repeaters_open(void)
 	list_set(zone_len(ZONE_RPT), 0, rpt_row);
 	lst_small = 1;
 }
-static void repeaters_draw(void)
+static void repeaters_draw_part(int full)
 {
-	list_draw("Repeaters", "");
+	if (full) list_draw("Repeaters", "");
 	if (!lst_n) {
 		gfx_round(CARD_X, 60, CARD_W, 120, 14, C_CARD, C_BG);
 		gfx_text_c(&f_med, SAFE_W / 2, 78, "No repeaters yet", C_TEXT, C_CARD);
@@ -2502,11 +2552,13 @@ static void repeaters_draw(void)
 		char t[80], *p = put_s(t, c->name);
 		if (c->rx_tone & 0x8000) { p = put_s(p, "  D"); uint16_t o = c->rx_tone & 0x1FF; *p++ = (char)('0' + (o >> 6 & 7)); *p++ = (char)('0' + (o >> 3 & 7)); *p++ = (char)('0' + (o & 7)); *p++ = c->rx_tone & 0x4000 ? 'I' : 'N'; *p = 0; }
 		else if (c->rx_tone) { p = put_s(p, "  T"); put_fix(p, c->rx_tone, 1); }
-		gfx_fill(0, 276, SAFE_W, 34, C_BG);
-		gfx_text_c(&f_tiny, SAFE_W / 2, 276, t, C_CYAN, C_BG);
-		gfx_text_c(&f_tiny, SAFE_W / 2, 292, gps.fix ? "Nearest first   OK: listen and talk" : have_pos() ? "From your last GPS position" : "No position yet: listed by area", C_DIM, C_BG);
+		const char *hint = gps.fix ? "Nearest first   OK: listen and talk" : have_pos() ? "From your last GPS position" : "No position yet: listed by area";
+		gfx_item_t items[2] = { { &f_tiny, SAFE_W / 2 - gfx_text_w(&f_tiny, t) / 2, 276, C_CYAN, t },
+			{ &f_tiny, SAFE_W / 2 - gfx_text_w(&f_tiny, hint) / 2, 292, C_DIM, hint } };
+		gfx_text_panel(0, 276, SAFE_W, 34, C_BG, items, 2);
 	}
 }
+static void repeaters_draw(void) { repeaters_draw_part(1); }
 
 // ---- recent: every signal heard ----
 static void recent_row(int i, char *a, char *b)
@@ -2519,7 +2571,8 @@ static void recent_row(int i, char *a, char *b)
 	p = put_freq(b, r->hz, 3); p = put_s(p, " ");
 	p = put_u(p, r->secs, 1, ' '); put_s(p, "s");
 }
-static void recent_draw(void) { list_draw("Recent", recent_n ? (recent[lst_i].src ? "OK: go there   #: call this ID" : "OK: go to that frequency") : ""); if (!recent_n) empty_card(IC_RECENT, C_ORANGE, "Nothing heard yet", "Signals the radio hears show here"); }
+static const char *recent_hint(void) { return recent_n ? (recent[lst_i].src ? "OK: go there   #: call this ID" : "OK: go to that frequency") : ""; }
+static void recent_draw(void) { list_draw("Recent", recent_hint()); if (!recent_n) empty_card(IC_RECENT, C_ORANGE, "Nothing heard yet", "Signals the radio hears show here"); }
 
 // ---- distance on the ground, flat-earth (fine for radio range): 0.1 miles ----
 __attribute__((unused)) static uint32_t isqrt64(uint64_t v) { uint64_t r = 0, b = (uint64_t)1 << 62; while (b > v) b >>= 2; while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; } return (uint32_t)r; }
@@ -3216,7 +3269,7 @@ static void app_key(int k)
 		clock_part(0);
 		break;
 	case A_TOOLS:
-		if (list_key(k)) { tool_i = lst_i; tools_draw(); break; }
+		list_key(k);
 		tool_i = lst_i;
 		if (k != K_OK) break;
 		switch (tool_i) {
@@ -3282,7 +3335,7 @@ static void app_key(int k)
 	case A_FCOUNT: if (k == K_OK && fc_last) { int was = vfo_clean(); rf_counter(0); radio_vfo(fc_last * 10u); screen = S_HOME; home_draw(); vfo_clean_note(was); } return;
 	case A_VOR: vor_key(k); return;
 	case A_CB:
-		if (list_key(k)) { cb_i = lst_i; cb_draw(); break; }
+		list_key(k);
 		cb_i = lst_i;
 		if (k == K_OK) { int was = vfo_clean(); radio_vfo(cb_hz(cb_i)); screen = S_HOME; home_draw(); vfo_clean_note(was); return; }
 		break;
@@ -3329,7 +3382,7 @@ static void app_key(int k)
 			channels_open(zmap_step(ch_zone, k == K_P2 ? 1 : -1));	// 1.1.3: the shown zones only
 			channels_draw(); return;
 		}
-		if (list_key(k)) channels_draw();
+		list_key(k);
 		break;
 	case A_ZONES:
 		if (zones_key11(k)) return;
@@ -3373,7 +3426,8 @@ static void app_key(int k)
 			toast(nz >= 0 ? "Copied to your zones" : "No room for another zone"); zones_draw(); return;
 		}
 		zdel_z = -1;
-		if (list_key(k) || k == K_UP || k == K_DOWN) zones_draw();	// 1.2: the hint line follows the zone picked (it kept the last one's)
+		list_key(k);
+		if (k == K_UP || k == K_DOWN) list_hint(zone_hint());
 		break;
 	case A_SCAN:
 		if (k == K_OK) radio_scan(!radio_scanning());
@@ -3520,12 +3574,12 @@ static void app_key(int k)
 		break;
 	case A_REPEAT:
 		if (k == K_OK && lst_n) { radio_select(ZONE_RPT, lst_i); screen = S_HOME; home_draw(); return; }
-		list_key(k); repeaters_draw();
+		if (list_key(k)) repeaters_draw_part(0);
 		break;
 	case A_RECENT:
 		if (k == K_OK && lst_n) { int was = vfo_clean(); radio_vfo(recent[lst_i].hz); screen = S_HOME; home_draw(); vfo_clean_note(was); return; }
 		if (k == K_HASH && lst_n && recent[lst_i].src) { uint32_t id = recent[lst_i].src; open_app(A_CALL); cl_num = id; cl_dial(id); return; }
-		if (list_key(k)) recent_draw();
+		if (list_key(k)) list_hint(recent_hint());
 		break;
 	case A_APRS: aprs_key(k); break;
 	case A_GPS: gps_key(k); break;
@@ -3573,7 +3627,7 @@ static void app_key(int k)
 			screen = S_HOME; home_draw(); vfo_clean_note(was);
 			return;
 		}
-		if (list_key(k)) contacts_draw();
+		list_key(k);
 		break;
 	case A_SAT: sats_key(k); break;
 	case A_PAGER:
@@ -3581,7 +3635,7 @@ static void app_key(int k)
 		if ((k >= K_0 && k <= K_9) || k == K_STAR || k == K_HASH) { pfx_key(k); pager_draw(); return; }
 		if (k == K_P1 || k == K_P2) { pager_i = (pager_i + (k == K_P2 ? 1 : NPAGER - 1)) % NPAGER; radio_vfo(pager_freq(pager_i)); pager_draw(); return; }
 		if (k == K_OK && lst_n) { page_view = lst_i; pager_draw(); return; }
-		if (list_key(k)) pager_draw();
+		list_key(k);
 		break;
 	case A_DUAL:
 		dual_key(k);
@@ -3655,28 +3709,34 @@ static int set_page_small(void)
 	}
 	return 0;
 }
-static void settings_draw(void);
+static void settings_rows(void);
 static void set_row(int i)
 {
 	int r = i - set_top, n = set_n();
 	if (r < 0 || r >= ROWS || i >= n) return;
-	if (!set_drawing && set_page_small() != set_small) { settings_draw(); return; }
+	if (!set_drawing && set_page_small() != set_small) { settings_rows(); return; }
 	int y = GRP_Y + r * ROW_H, sel = i == set_i;
 	color_t bg = sel ? C_SELBG : C_CARD;
 	int last = i + 1 >= n || r + 1 >= ROWS;
-	gfx_round_tb(6, y, 208, ROW_H, 14, C_CARD, C_BG, r == 0, last);
-	if (sel) gfx_round(8, y + 2, 204, ROW_H - 4, 12, C_SELBG, C_CARD);
 	const char *val; int icon; color_t col;
 	const char *name = set_text(i, &val, &icon, &col);
-	gfx_round(16, y + 8, 30, 30, 8, col, bg);
-	gfx_icon(21, y + 13, icons_small[icon], ICON_SMALL, C_WHITE, col);
 	int vw = gfx_text_w(&f_small, val), room = 190 - vw - 8 - 56;	// the name gets what the value leaves
 	color_t nc = SEL_TX(C_TEXT, sel);
-	if (!set_small && gfx_text_w(&f_med, name) <= room) gfx_text(&f_med, 56, y + 12, name, nc, bg);
-	else text_fit(&f_small, 56, y + 14, name, nc, bg, 56 + room);	// 1.5: the whole page small when a name needs it
-	chevron(196, y + (ROW_H - 11) / 2, SEL_TX(C_DIM, sel), bg);
-	if (val[0]) gfx_text_r(&f_small, 190, y + 14, val, sel ? C_SELTX : C_DIM, bg);
-	if (!sel && r + 1 < ROWS && i + 1 < n && i + 1 != set_i) gfx_fill(56, y + ROW_H - 1, 150, 1, C_SEP);
+	char label[64];
+	gfx_item_t items[2];
+	fit_item(items, label, set_small ? &f_small : &f_med, 56, set_small ? 14 : 12, name, nc, 56 + room);
+	items[1] = (gfx_item_t){ &f_small, 190 - vw, 14, sel ? C_SELTX : C_DIM, val };
+	color_t row[208];
+	for (int line = 0; line < ROW_H; line++) {
+		menu_line(row, line, ROW_H, !r, last, sel);
+		if (line >= 8 && line < 38) settings_icon_line(row + 10, line - 8, icon, col, bg);
+		gfx_text_row(row, 6, line, 208, items, 2);
+		int arrow = line - (ROW_H - 11) / 2;
+		if (arrow >= 0 && arrow < 11) chevron_row(row + 190, arrow, SEL_TX(C_DIM, sel), bg);
+		if (line == ROW_H - 1 && !sel && !last && i + 1 != set_i)
+			for (int px = 56; px < 206; px++) row[px - 6] = C_SEP;
+		gfx_row(6, y + line, row, 208);
+	}
 }
 static void set_row_id(int id)	// a setting's row, if it is on the open page
 {
@@ -3724,15 +3784,17 @@ static void set_hint(void)	// the keys, under the rows (1.5: the Time zone row's
 		set_i < set_n() && set_id(set_i) == SET_TRIM ? "P2: +0.1 ppm   P1: -0.1 ppm   #: 0" : "OK P2: next   P1: back one   #: off";
 	gfx_text_box(&f_tiny, 0, GRP_Y + ROWS * ROW_H + 4, SAFE_W, 18, (SAFE_W - gfx_text_w(&f_tiny, h)) / 2, 2, h, C_DIM, C_BG);
 }
-static void settings_draw(void)
+static void settings_rows(void)
 {
 	set_small = set_page_small(); set_drawing = 1;
-	gfx_fill(0, GRP_Y, SAFE_W, ROWS * ROW_H + 24, C_BG);
-	app_title(set_grp < 0 ? "Settings" : grp_name[set_grp]);
 	int n = set_n(), rows = n - set_top < ROWS ? n - set_top : ROWS;
-	gfx_round(6, GRP_Y, 208, rows * ROW_H, 14, C_CARD, C_BG);
 	for (int i = set_top; i < set_top + rows; i++) set_row(i);
 	set_drawing = 0;
+}
+static void settings_draw(void)
+{
+	app_title(set_grp < 0 ? "Settings" : grp_name[set_grp]);
+	settings_rows();
 	if (set_grp >= NGRP && !radio_is_vfo()) {	// 1.2.1: these two pages set the VFO; on a channel, say so
 		gfx_text_c(&f_tiny, SAFE_W / 2, GRP_Y + 2 * ROW_H + 14, "This sets the VFO.", C_DIM, C_BG);
 		gfx_text_c(&f_tiny, SAFE_W / 2, GRP_Y + 2 * ROW_H + 30, "A channel keeps its own tone or code.", C_DIM, C_BG);
@@ -3784,9 +3846,11 @@ static void settings_key(int k)
 	}
 	if (set_i < set_top || set_i >= set_top + ROWS) {
 		set_top = set_i < set_top ? set_i : set_i - ROWS + 1;
-		settings_draw();
+		settings_rows(); set_hint();
 		return;
 	}
+	if (old > set_top && old - 1 != set_i) menu_separator(GRP_Y + (old - set_top) * ROW_H - 1, 56, 1);
+	if (set_i > set_top && set_i - 1 != old) menu_separator(GRP_Y + (set_i - set_top) * ROW_H - 1, 56, 0);
 	set_row(old);
 	set_row(set_i);
 	if (set_grp >= 0 && (set_id(old) == SET_TZ || set_id(set_i) == SET_TZ || set_id(old) == SET_TRIM || set_id(set_i) == SET_TRIM || set_id(old) == SET_VOX || set_id(set_i) == SET_VOX)) set_hint();

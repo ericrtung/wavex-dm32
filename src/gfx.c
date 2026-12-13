@@ -263,26 +263,30 @@ void gfx_text_round(int x, int y, int w, int h, int r, color_t c, color_t bg, co
 		if (i < r) gfx_round_row(row, w, r, i, c, bg);
 		else if (j < r) gfx_round_row(row, w, r, j, c, bg);
 		else for (int k = 0; k < w; k++) row[k] = c;
-		for (int m = 0; m < n; m++) {
-			const font_t *f = it[m].f;
-			int fr = yy - it[m].y;
-			if (!f || !it[m].s || fr < 0 || fr >= f->h) continue;
-			int gx0 = it[m].x;
-			for (const char *s = it[m].s; *s && gx0 < x + w; s++) {
-				const glyph_t *g = find(f, *s);
-				if (!g) continue;
-				int gx = gx0 + g->x0, stride = (g->w + 1) / 2;
-				const uint8_t *b = f->bits + g->off + fr * stride;
-				for (int k = 0; k < g->w; k++) {
-					int px = gx + k - x;
-					if (px < 0 || px >= w) continue;
-					uint8_t v = b[k / 2], a = (k & 1) ? (v & 15) : (v >> 4);
-					if (a) row[px] = gfx_blend(it[m].fg, row[px], a);
-				}
-				gx0 += g->adv;
-			}
-		}
+		gfx_text_row(row, x, yy, w, it, n);
 		disp_push(row + (x0 - x), (uint32_t)cw);
+	}
+}
+void gfx_text_row(color_t *row, int x, int y, int w, const gfx_item_t *it, int n)
+{
+	for (int m = 0; m < n; m++) {
+		const font_t *f = it[m].f;
+		int fr = y - it[m].y;
+		if (!f || !it[m].s || fr < 0 || fr >= f->h) continue;
+		int gx0 = it[m].x;
+		for (const char *s = it[m].s; *s && gx0 < x + w; s++) {
+			const glyph_t *g = find(f, *s);
+			if (!g) continue;
+			int gx = gx0 + g->x0, stride = (g->w + 1) / 2;
+			const uint8_t *b = f->bits + g->off + fr * stride;
+			for (int k = 0; k < g->w; k++) {
+				int px = gx + k - x;
+				if (px < 0 || px >= w) continue;
+				uint8_t v = b[k / 2], a = (k & 1) ? (v & 15) : (v >> 4);
+				if (a) row[px] = gfx_blend(it[m].fg, row[px], a);
+			}
+			gx0 += g->adv;
+		}
 	}
 }
 void gfx_row(int x, int y, const color_t *px, int w)	// one row of pixels made by the caller

@@ -153,7 +153,7 @@ static void vor_key(int k)
 {
 	if (!vor_page) {
 		if (k == K_OK && vor_nn) { vor_tune(vor_near[lst_i]); return; }
-		if (list_key(k)) list_draw("VOR", "");
+		list_key(k);
 		return;
 	}
 	if (vor_sel < 0) return;
