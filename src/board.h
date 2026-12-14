@@ -26,6 +26,10 @@ uint32_t board_ticks(void);	// 84 MHz free-running count (84 per microsecond)
 extern uint32_t board_sys_mhz, board_uart_div;	// 1.1.1: the clock found at start-up and the cable's divisor
 #define TICK_MS 84000u		// board_ticks per millisecond
 void dbg_puts(const char *s);
+int board_rtc_read(uint8_t values[7]);
+#ifdef WAVEX_RTC_PROBE
+void board_rtc_probe(void);
+#endif
 int keys_scan(void);		// the key held now (K_*), K_NONE if none
 int battery_mv(void);		// pack voltage from the ADC
 int adc_poll(int ch);		// 1.5: a channel of the ADC without waiting (VOX: channel 1, the mic level), -1 not ready

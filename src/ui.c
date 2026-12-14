@@ -1970,9 +1970,31 @@ static void clock_set_draw(int full)
 	gfx_text_c(&f_med, SAFE_W / 2, 122, t, ck_n > 4 ? (ck_n == 10 ? C_TEXT : C_ORANGE) : C_DIM, C_CARD);
 	gfx_text_c(&f_tiny, SAFE_W / 2, 150, "day / month / year", C_DIM, C_CARD);
 }
-static int clock_set_apply(void)	// the local time typed, to UTC
+static int clock_set_local(int src, int32_t day, int year, int hour, int minute, int second, int known, int dated)
 {
 	int z = settings[SET_TZ].v < NTZ ? settings[SET_TZ].v : 8;
+	int32_t utc = day * 1440 + hour * 60 + minute - tz_off(z);
+	utc -= (known ? dst_at(z, year, utc - 60) : 0) * 60;
+	int32_t ud = utc >= 0 ? utc / 1440 : (utc - 1439) / 1440, um = utc - ud * 1440;
+	int uy, umo, udd;
+	civil_from_days(ud, &uy, &umo, &udd);
+	return gps_set_time(src, dated ? uy : 0, umo, udd, (int)(um / 60), (int)(um % 60), second);
+}
+
+int ui_seed_rtc_local(const uint8_t rtc[7])
+{
+	if ((rtc[5] & 6u) != 2u || !(rtc[6] & 1u) || rtc[2] > 23 || rtc[1] > 59 || rtc[0] > 59) return 0;
+	int32_t day = (rtc[3] | (rtc[4] << 8)) - 10957;
+	int year, month, date;
+	civil_from_days(day, &year, &month, &date);
+	if (year < 2024 || year > 2079 || !clock_set_local(GPS_TIME_RTC, day, year, rtc[2], rtc[1], rtc[0], 1, 1)) return 0;
+	time_known = 1;
+	local_time();
+	return 1;
+}
+
+static int clock_set_apply(void)	// the local time typed, to UTC
+{
 	int hh = (ck_dig[0] - '0') * 10 + ck_dig[1] - '0', mi = (ck_dig[2] - '0') * 10 + ck_dig[3] - '0';
 	if (ck_n != 4 && ck_n != 10) return 0;
 	if (hh > 23 || mi > 59) return 0;
@@ -1982,13 +2004,7 @@ static int clock_set_apply(void)	// the local time typed, to UTC
 	int known = yy >= 24 && yy < 80 && mo >= 1 && mo <= 12 && dd >= 1 && dd <= 31;
 	if (dated && !known) return 0;
 	int y = 2000 + (known ? yy : 26);
-	int32_t loc = days_from_civil(y, known ? mo : 1, known ? dd : 1) * 1440 + hh * 60 + mi;
-	int32_t utc = loc - tz_off(z);
-	utc -= (known ? dst_at(z, y, utc - 60) : 0) * 60;	// (summer time, as it would be an hour before: right except in the hour of the change)
-	int32_t ud = utc >= 0 ? utc / 1440 : (utc - 1439) / 1440, um = utc - ud * 1440;
-	int uy, umo, udd;
-	civil_from_days(ud, &uy, &umo, &udd);
-	return gps_set_time(GPS_TIME_HAND, dated ? uy : 0, umo, udd, (int)(um / 60), (int)(um % 60), 0);
+	return clock_set_local(GPS_TIME_HAND, days_from_civil(y, known ? mo : 1, known ? dd : 1), y, hh, mi, 0, known, dated);
 }
 // a centred line of text painted once over the full width (issue #74: no clearing first)
 static void line_c(const font_t *f, int py, int ph, int ty, const char *t, color_t fg) { gfx_text_box(f, 0, py, SAFE_W, ph, (SAFE_W - gfx_text_w(f, t)) / 2, ty - py, t, fg, C_BG); }
@@ -2022,8 +2038,8 @@ static void clock_part(int full)
 		p = put_s(t, "UTC "); p = put_u(p, gps.hour, 2, '0'); *p++ = ':'; p = put_u(p, gps.minute, 2, '0'); *p++ = ':'; *put_u(p, gps.second, 2, '0') = 0;
 		line_c(&f_small, 121, 20, 121, t, C_TEXT);
 		// where it comes from, and how long it has run by itself
-		static const char *const src[4] = { "", "From the GPS", "From another station", "Set by hand" };
-		p = put_s(t, src[gps.time_src & 3]);
+		static const char *const src[] = { "", "From the GPS", "From another station", "Set by hand", "From the RTC" };
+		p = put_s(t, gps.time_src < sizeof src / sizeof src[0] ? src[gps.time_src] : src[GPS_TIME_NONE]);
 		uint32_t a = gps.time_age_s;
 		if (gps.time_src == GPS_TIME_GPS && a < 3) p = put_s(p, ", in step");
 		else if (a < 90) { p = put_s(p, ", "); p = put_u(p, a, 1, ' '); p = put_s(p, " s ago"); }
@@ -4117,6 +4133,8 @@ void ui_init(void)
 	radio_set_b_side(0, 0, dual_b, 0, 0);
 	side_show_other();	// 1.1.2: the other side (A/B) on the home card
 	rv.battery = 0; rv.battery_raw = -1; rv.hour = 12; rv.minute = 0;
+	time_known = gps.tod_ok;
+	if (time_known) local_time();
 	screen = S_HOME;
 	app_i = 0;
 	if (settings[SET_PIN].v && saved.x[200] == 0xA5) { screen = S_PIN; pin_new = 0; pin_n = 0; }	// the power-on PIN first

@@ -129,6 +129,16 @@ int main(void)
 	gps_tick(60000);
 	CHECK(gps.hour == 9 && gps.minute == 24, "and it runs: %02d:%02d", gps.hour, gps.minute);
 
+	memset(&gps, 0, sizeof gps);
+	CHECK(!gps_set_time(GPS_TIME_RTC, 0, 0, 0, 23, 59, 59), "RTC requires a date");
+	CHECK(gps_set_time(GPS_TIME_RTC, 2028, 2, 29, 23, 59, 59) && gps.have_time && !gps.fix, "RTC seeds time, not position");
+	gps_tick(1000);
+	CHECK(gps.month == 3 && gps.day == 1 && gps.hour == 0, "RTC time rolls into the next day");
+	CHECK(!gps_set_time(GPS_TIME_APRS, 0, 0, 0, 9, 23, 0), "APRS cannot replace RTC time");
+	feed("GNRMC,070000.000,V,,,,,,,010328,,,N,V");
+	CHECK(gps.time_src == GPS_TIME_GPS && gps.hour == 7, "GPS replaces RTC time without a position fix");
+	CHECK(!gps_set_time(GPS_TIME_RTC, 2028, 3, 1, 0, 0, 0), "RTC cannot replace GPS time");
+
 	// EA7JRS: walking north-east at 4.3 km/h (1.2 m/s), fixes 2 m off at random and the module's course all over:
 	// the heading from the movement, within 10 degrees
 	memset(&gps, 0, sizeof gps);

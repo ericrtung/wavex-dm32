@@ -66,6 +66,77 @@ void dbg_putc(char c)
 
 void dbg_puts(const char *s) { while (*s) { if (*s == '\n') dbg_putc('\r'); dbg_putc(*s++); } }
 
+#define RTC_I2C(offset) REG(0x14080000u + (offset))
+#define RTC_I2C_ENABLE RTC_I2C(0x6C)
+#define RTC_I2C_STATUS RTC_I2C(0x70)
+#define RTC_I2C_START  RTC_I2C(0xA0)
+#define RTC_I2C_DATA   RTC_I2C(0x10)
+
+static int rtc_i2c_wait(volatile uint32_t *reg, uint32_t mask, uint32_t value)
+{
+	uint32_t start = millis();
+	while ((*reg & mask) != value) if (millis() - start >= 5u) return 0;
+	return 1;
+}
+
+static int rtc_probe_read(uint8_t addr, uint8_t *value)
+{
+	uint32_t start = millis();
+	while (RTC_I2C_STATUS & 8u) {
+		(void)RTC_I2C_DATA;
+		if (millis() - start >= 5u) return 0;
+	}
+	(void)RTC_I2C(0x40);
+	RTC_I2C(0x04) = 0x70;
+	RTC_I2C_ENABLE = 1;
+	RTC_I2C_DATA = addr;
+	RTC_I2C_DATA = 0x100;
+	RTC_I2C_START = 1;
+	int ok = rtc_i2c_wait(&RTC_I2C_STATUS, 8u, 8u);
+	if (ok) *value = (uint8_t)RTC_I2C_DATA;
+	RTC_I2C_START = 0;
+	RTC_I2C_ENABLE = 0;
+	return rtc_i2c_wait(&RTC_I2C(0x9C), 1u, 0) && ok;
+}
+
+int board_rtc_read(uint8_t values[7])
+{
+	static const uint8_t regs[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x11, 0x12 };
+	RTC_I2C_ENABLE = 0;
+	if (!rtc_i2c_wait(&RTC_I2C(0x9C), 1u, 0)) return 0;
+	RTC_I2C_START = 0;
+	RTC_I2C(0x00) = 0x65;
+	RTC_I2C(0x1C) = 0x61;
+	RTC_I2C(0x20) = 0x68;
+	RTC_I2C(0x30) = 0;
+	RTC_I2C(0x38) = 6;
+	RTC_I2C(0x3C) = 6;
+	for (unsigned attempt = 0; attempt < 3; attempt++) {
+		for (unsigned index = 0; index < sizeof regs; index++)
+			if (!rtc_probe_read(regs[index], &values[index])) return 0;
+		uint8_t seconds;
+		if (!rtc_probe_read(regs[0], &seconds)) return 0;
+		if (seconds == values[0]) return 1;
+	}
+	return 0;
+}
+
+#ifdef WAVEX_RTC_PROBE
+void board_rtc_probe(void)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	uint8_t values[7];
+	if (!board_rtc_read(values)) { dbg_puts("RTC probe: no stable read\n"); return; }
+	dbg_puts("RTC raw (sec min hour day-lo day-hi control valid):");
+	for (unsigned index = 0; index < sizeof values; index++) {
+		dbg_putc(' ');
+		dbg_putc(hex[values[index] >> 4]);
+		dbg_putc(hex[values[index] & 15]);
+	}
+	dbg_putc('\r'); dbg_putc('\n');
+}
+#endif
+
 // ---- interrupts ----
 void irq_entry(void);
 irq_fn irq_table[64];

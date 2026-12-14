@@ -69,11 +69,17 @@ int main(void)
 {
 	board_init();
 	dbg_puts("\nWaveX DM-32 " WAVEX_VERSION "\n");
+#ifdef WAVEX_RTC_PROBE
+	board_rtc_probe();
+#endif
 	disp_init();
 	int own_pic = boot_screen();	// your own picture, if the PC page put one in
 	if (!own_pic) boot_logo();	// else the WaveX one
 	settings_load();	// the saved settings (data flash): before ui_init, which applies them
 	ui_init();
+	uint8_t rtc[7];
+	if (board_rtc_read(rtc) && ui_seed_rtc_local(rtc)) dbg_puts("RTC restore: local time loaded\n");
+	else dbg_puts("RTC restore: no valid time\n");
 	cal_load();		// the factory calibration: TX center, PA drive, deviation
 	c7_init(cal_tx_center());
 	codec_start();		// the voice codec from the slot to RAM (if the installer put one there)

@@ -98,6 +98,16 @@ int main(int argc, char **argv)
 		for (int i = 0; i < n; i++) { unsigned char *r = m + 16 + 16 * i; r[0] = (unsigned char)e[i].key; r[1] = (unsigned char)(e[i].key >> 8); r[2] = (unsigned char)(e[i].key >> 16); r[3] = (unsigned char)(e[i].key >> 24); memset(r + 4, 0, 12); memcpy(r + 4, e[i].name, strlen(e[i].name)); }
 	}
 #endif
+	const char *rtc = getenv("SIM_RTC");
+	if (rtc) {
+		int year, month, day, hour, minute, second, end = 0;
+		if (sscanf(rtc, "%d-%d-%dT%d:%d:%dZ%n", &year, &month, &day, &hour, &minute, &second, &end) != 6 ||
+		    !end || rtc[end] ||
+		    !gps_set_time(GPS_TIME_RTC, year, month, day, hour, minute, second)) {
+			fprintf(stderr, "Invalid SIM_RTC: %s\n", rtc);
+			return 1;
+		}
+	}
 	ui_init();
 	radio_init();
 	ui_redraw();
