@@ -166,6 +166,8 @@ Offline: `firmware/wavex-dm32-1.5-installer.html` is the same installer as one f
 
 ## Build from source
 
+Working on the radio UI? See [Avoiding LCD flicker](docs/DISPLAY_RENDERING.md) for redraw patterns and simulator checks.
+
 ```sh
 sh tools/build-csky-toolchain.sh     # C-SKY GCC, installs to ~/tc
 make                                 # -> build/wavex-dm32.bin
