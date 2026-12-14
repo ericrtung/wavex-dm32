@@ -2023,7 +2023,7 @@ static void menu_line(color_t *row, int line, int height, int first, int last, i
 	int edge = first && line < 14 ? line : last ? bottom : 14;
 	gfx_round_row(row, 208, 14, edge, C_CARD, C_BG);
 	if (selected && line >= 2 && bottom >= 2)
-		gfx_round_row(row + 2, 204, 12, (line < bottom ? line : bottom) - 2, C_SELBG, C_CARD);
+		gfx_round_row_over(row + 2, 204, 12, (line < bottom ? line : bottom) - 2, C_SELBG);
 }
 static void menu_separator(int y, int start, int visible)
 {

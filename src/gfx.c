@@ -114,21 +114,34 @@ void gfx_round(int x, int y, int w, int h, int r, color_t c, color_t bg)
 static void round_any(int x, int y, int w, int h, int r, color_t c, color_t bg_top, color_t bg_bot, int top, int bot);
 // Row i (from the edge) of a w-wide rectangle with corners of radius r: c, the corners' pixels blended into bg by
 // 4 x 4 sampling of the circle
-void gfx_round_row(color_t *row, int ww, int r, int i, color_t c, color_t bg)
+static void round_row(color_t *row, int ww, int r, int i, color_t c, color_t bg, int overlay)
 {
-	for (int k = 0; k < ww; k++) row[k] = c;
-	if (i >= r) return;			// between the corners
-	for (int k = 0; k < r; k++) {
+	int edge = i < r ? r : 0;
+	for (int k = edge; k < ww - edge; k++) row[k] = c;
+	for (int k = 0; k < edge; k++) {
 		int in = 0;
 		for (int sy = 0; sy < 4; sy++)
 			for (int sx = 0; sx < 4; sx++) {
 				int dx = 8 * r - (8 * k + 2 * sx + 1), dy = 8 * r - (8 * i + 2 * sy + 1);	// 1/8 px from centre
 				if (dx * dx + dy * dy <= 64 * r * r) in++;
 			}
-		color_t p = gfx_blend(c, bg, (unsigned)(in * 15 + 8) / 16);
-		row[k] = p;
-		row[ww - 1 - k] = p;
+		unsigned alpha = (unsigned)(in * 15 + 8) / 16;
+		int right = ww - 1 - k;
+		if (overlay) {
+			row[k] = gfx_blend(c, row[k], alpha);
+			row[right] = gfx_blend(c, row[right], alpha);
+		} else {
+			row[k] = row[right] = gfx_blend(c, bg, alpha);
+		}
 	}
+}
+void gfx_round_row(color_t *row, int ww, int r, int i, color_t c, color_t bg)
+{
+	round_row(row, ww, r, i, c, bg, 0);
+}
+void gfx_round_row_over(color_t *row, int ww, int r, int i, color_t c)
+{
+	round_row(row, ww, r, i, c, 0, 1);
 }
 void gfx_round2(int x, int y, int w, int h, int r, color_t c, color_t bg_top, color_t bg_bot)
 {
