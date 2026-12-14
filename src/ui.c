@@ -822,9 +822,9 @@ static void home_freq(void)
 		for (int i = 0; i < 7; i++) { if (i == (entry_big ? 4 : 3)) *p++ = '.'; *p++ = i < n ? entry[i] : '-'; }
 		*p = 0;
 	} else put_freq(t, rv.tx ? rv.tx_hz : rv.hz, 4);
-	int x = 12 + gfx_text_w(&f_freq, t);
-	gfx_item_t it[2] = { { &f_freq, 12, FREQ_Y, rv.tx ? C_RED : entry[0] ? C_CYAN : C_TEXT, t }, { &f_small, (int16_t)(x + 5), FREQ_Y + 19, C_DIM, "MHz" } };
-	gfx_text_panel(10, FREQ_Y, 206, 46, C_CARD, it, x + 5 + gfx_text_w(&f_small, "MHz") <= 214 ? 2 : 1);	// (typing: the dashes are wide)
+	int mhz_x = 12 + gfx_text_w(&f_freq, t) + 4;
+	gfx_item_t it[2] = { { &f_freq, 12, FREQ_Y, rv.tx ? C_RED : entry[0] ? C_CYAN : C_TEXT, t }, { &f_small, (int16_t)mhz_x, FREQ_Y + 17, C_DIM, "MHz" } };
+	gfx_text_panel(10, FREQ_Y, 206, 46, C_CARD, it, mhz_x + gfx_text_w(&f_small, "MHz") <= 214 ? 2 : 1);	// (typing: the dashes are wide)
 }
 
 static int side_b_now(void) { return saved.x[150] == 1; }	// 1.1.2: side B in use (A/B, see ab_swap)

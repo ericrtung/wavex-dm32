@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # WaveX DM-32: anti-aliased fonts from Inter (SIL OFL 1.1). Each glyph is 4 bits a pixel of coverage, rows packed,
 # so the firmware blends it over the colour beneath. Output: src/fonts.h.
+import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
 OUT = sys.argv[1]
-INTER = "/usr/share/fonts/opentype/inter/"
+INTER = os.environ.get("INTER_FONT_DIR", "/usr/share/fonts/opentype/inter/")
 FACES = [
     # name, file, px, characters
     ("f_tiny", "Inter-SemiBold.otf", 12, None),
@@ -14,23 +15,24 @@ FACES = [
     ("f_pill", "Inter-SemiBold.otf", 17, None),
     ("f_med", "Inter-SemiBold.otf", 19, None),
     ("f_big", "Inter-Bold.otf", 24, None),
-    ("f_freq", "Inter-SemiBold.otf", 35, " .:-0123456789"),
+    ("f_freq", "Inter-SemiBold.otf", 33, " .:-0123456789"),
 ]
 ALL = "".join(chr(c) for c in range(32, 127))
 
 def build(name, path, px, chars):
     chars = chars or ALL
-    font = ImageFont.truetype(INTER + path, px)
+    font = ImageFont.truetype(os.path.join(INTER, path), px)
+    features = ["tnum"] if name == "f_freq" else None
     asc, desc = font.getmetrics()
     h = asc + desc
     glyphs, data = [], bytearray()
     for ch in chars:
-        adv = round(font.getlength(ch))
-        box = font.getbbox(ch) if ch != " " else (0, 0, 0, 0)
+        adv = round(font.getlength(ch, features=features))
+        box = font.getbbox(ch, features=features) if ch != " " else (0, 0, 0, 0)
         x0, x1 = min(0, box[0]), max(adv, box[2])
         w = max(1, x1 - x0)
         img = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(img).text((-x0, 0), ch, font=font, fill=255)
+        ImageDraw.Draw(img).text((-x0, 0), ch, font=font, fill=255, features=features)
         off = len(data)
         for y in range(h):
             row = [img.getpixel((x, y)) >> 4 for x in range(w)]
