@@ -27,6 +27,8 @@ extern uint32_t board_sys_mhz, board_uart_div;	// 1.1.1: the clock found at star
 #define TICK_MS 84000u		// board_ticks per millisecond
 void dbg_puts(const char *s);
 int board_rtc_read(uint8_t values[7]);
+enum { RTC_WRITE_FAILED, RTC_WRITE_UPDATED, RTC_WRITE_IN_SYNC };
+int board_rtc_write(uint16_t day, uint8_t hour, uint8_t minute, uint8_t second);
 #ifdef WAVEX_RTC_PROBE
 void board_rtc_probe(void);
 #endif

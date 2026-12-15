@@ -99,9 +99,8 @@ static int rtc_probe_read(uint8_t addr, uint8_t *value)
 	return rtc_i2c_wait(&RTC_I2C(0x9C), 1u, 0) && ok;
 }
 
-int board_rtc_read(uint8_t values[7])
+static int rtc_i2c_setup(void)
 {
-	static const uint8_t regs[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x11, 0x12 };
 	RTC_I2C_ENABLE = 0;
 	if (!rtc_i2c_wait(&RTC_I2C(0x9C), 1u, 0)) return 0;
 	RTC_I2C_START = 0;
@@ -111,6 +110,13 @@ int board_rtc_read(uint8_t values[7])
 	RTC_I2C(0x30) = 0;
 	RTC_I2C(0x38) = 6;
 	RTC_I2C(0x3C) = 6;
+	return 1;
+}
+
+int board_rtc_read(uint8_t values[7])
+{
+	static const uint8_t regs[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x11, 0x12 };
+	if (!rtc_i2c_setup()) return 0;
 	for (unsigned attempt = 0; attempt < 3; attempt++) {
 		for (unsigned index = 0; index < sizeof regs; index++)
 			if (!rtc_probe_read(regs[index], &values[index])) return 0;
@@ -121,19 +127,95 @@ int board_rtc_read(uint8_t values[7])
 	return 0;
 }
 
+static int rtc_write_reg(uint8_t addr, uint8_t value)
+{
+	(void)RTC_I2C(0x40);
+	RTC_I2C(0x04) = 0x70;
+	RTC_I2C_ENABLE = 1;
+	RTC_I2C_DATA = addr;
+	RTC_I2C_DATA = value;
+	RTC_I2C_START = 1;
+	int ok = rtc_i2c_wait(&RTC_I2C_STATUS, 5u, 4u) && !(RTC_I2C(0x34) & (1u << 6));
+	RTC_I2C_START = 0;
+	RTC_I2C_ENABLE = 0;
+	return rtc_i2c_wait(&RTC_I2C(0x9C), 1u, 0) && ok;
+}
+
+static int rtc_matches(const uint8_t rtc[7], uint16_t day, uint8_t hour, uint8_t minute, uint8_t second, int earliest, int latest)
+{
+	if ((rtc[5] & 6u) != 2u || rtc[2] > 23 || rtc[1] > 59 || rtc[0] > 59) return 0;
+	int day_delta = (rtc[3] | (rtc[4] << 8)) - day;
+	if (day_delta < -1 || day_delta > 1) return 0;
+	int elapsed = day_delta * 86400 + (rtc[2] - hour) * 3600 + (rtc[1] - minute) * 60 + rtc[0] - second;
+	return elapsed >= earliest && elapsed <= latest;
+}
+
 #ifdef WAVEX_RTC_PROBE
-void board_rtc_probe(void)
+static void rtc_dump(const char *label, const uint8_t *values, unsigned count)
 {
 	static const char hex[] = "0123456789ABCDEF";
-	uint8_t values[7];
-	if (!board_rtc_read(values)) { dbg_puts("RTC probe: no stable read\n"); return; }
-	dbg_puts("RTC raw (sec min hour day-lo day-hi control valid):");
-	for (unsigned index = 0; index < sizeof values; index++) {
+	dbg_puts(label);
+	for (unsigned index = 0; index < count; index++) {
 		dbg_putc(' ');
 		dbg_putc(hex[values[index] >> 4]);
 		dbg_putc(hex[values[index] & 15]);
 	}
 	dbg_putc('\r'); dbg_putc('\n');
+}
+#endif
+
+int board_rtc_write(uint16_t day, uint8_t hour, uint8_t minute, uint8_t second)
+{
+	uint8_t before[7], rtc[7];
+	if (hour > 23 || minute > 59 || second > 59 || !board_rtc_read(before)) {
+		dbg_puts("RTC save: no initial snapshot\n");
+		return RTC_WRITE_FAILED;
+	}
+	if ((before[6] & 1u) && rtc_matches(before, day, hour, minute, second, -1, 1)) return RTC_WRITE_IN_SYNC;
+	uint32_t started = millis();
+	const char *failure = "RTC save: could not clear validity\n";
+	const uint8_t load[] = { second, minute, hour, (uint8_t)day, (uint8_t)(day >> 8) };
+	if (!rtc_write_reg(0x12, 0)) goto failed;
+	failure = "RTC save: could not write load registers\n";
+	for (unsigned index = 0; index < sizeof load; index++)
+		if (!rtc_write_reg((uint8_t)(0x0C + index), load[index])) goto failed;
+	failure = "RTC save: could not trigger load\n";
+	if (!rtc_write_reg(0x11, 0x06)) goto failed;
+	failure = "RTC save: could not read back loaded time\n";
+	uint32_t start = millis();
+	do {
+		if (!board_rtc_read(rtc)) goto failed;
+	} while ((rtc[5] & 4u) && millis() - start < 100u);
+	failure = "RTC save: loaded counters did not match\n";
+	if (!rtc_matches(rtc, day, hour, minute, second, 0, 1)) {
+#ifdef WAVEX_RTC_PROBE
+		rtc_dump("RTC save: before (sec min hour day-lo day-hi control valid):", before, sizeof before);
+		rtc_dump("RTC save: requested (sec min hour day-lo day-hi):", load, sizeof load);
+		rtc_dump("RTC save: readback (sec min hour day-lo day-hi control valid):", rtc, sizeof rtc);
+#endif
+		goto failed;
+	}
+	failure = "RTC save: could not verify validity\n";
+	if (rtc_write_reg(0x12, 1) && rtc_probe_read(0x12, &rtc[6]) && (rtc[6] & 1u)) return RTC_WRITE_UPDATED;
+
+failed:
+	dbg_puts(failure);
+	uint16_t old_day = (uint16_t)(before[3] | (before[4] << 8));
+	if ((before[6] & 1u) && rtc_matches(before, old_day, before[2], before[1], before[0], 0, 0) &&
+	    board_rtc_read(rtc) && !(rtc[6] & 1u) &&
+	    rtc_matches(rtc, old_day, before[2], before[1], before[0], 0, (int)((millis() - started) / 1000u) + 1) &&
+	    rtc_write_reg(0x12, 1) && rtc_probe_read(0x12, &rtc[6]) && (rtc[6] & 1u)) {
+		dbg_puts("RTC save: previous clock still running, validity restored\n");
+	}
+	return RTC_WRITE_FAILED;
+}
+
+#ifdef WAVEX_RTC_PROBE
+void board_rtc_probe(void)
+{
+	uint8_t values[7];
+	if (!board_rtc_read(values)) { dbg_puts("RTC probe: no stable read\n"); return; }
+	rtc_dump("RTC raw (sec min hour day-lo day-hi control valid):", values, sizeof values);
 }
 #endif
 

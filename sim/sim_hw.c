@@ -10,6 +10,8 @@
 
 rf_status_t rf = { 'A', 0, 0, 0, 55, 0, -128, 0, 0, 0, 0 };
 static uint32_t at;
+int board_rtc_read(uint8_t values[7]) { return 0; }
+int board_rtc_write(uint16_t day, uint8_t hour, uint8_t minute, uint8_t second) { return 0; }
 static struct { uint32_t f; int d; } st[12] = { {146520000,-70},{162550000,-85},{162400000,-104},{462562500,-95},{146640000,-100} };
 static unsigned nst = 5;
 void sim_stations(int n) { nst = n < 0 ? 0 : n > 12 ? 12 : (unsigned)n; }		// the web emulator's "Signals on the air"

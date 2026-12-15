@@ -21,6 +21,7 @@ check "GPS, searching" "open:217 t:4000"
 check "GPS with a fix" "gps open:217 t:4000"
 check "P25 app" "gps open:200 t:3000"
 check "Clock and stopwatch" "gps open:214 ok t:3000"
+check "Clock GPS confirmation with seconds ticking" "gps open:214 up run:1 run:1"
 check "DMR check" "open:110 t:3000"
 # 1.5: the compass page, Waypoints (a point saved 1 km away) and APRS My beacon
 check "Compass" "gps open:217 down t:4000"
