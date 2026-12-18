@@ -17,6 +17,7 @@
 #include "../src/rf.h"
 #include "../src/chans.h"
 #include "../src/settings.h"
+#include "../src/ui/preferences.h"
 #include "../src/p25.h"
 #include "../src/dmr.h"
 #include "../src/ysf.h"
@@ -229,6 +230,7 @@ int main(int argc, char **argv)
 				void aprs_heard_c4fm(const char *, int32_t, int32_t, const char *); aprs_heard_c4fm(cl, (int32_t)(la * 1e5), (int32_t)(lo * 1e5), "FT5D"); ui_tick(400); ui_redraw(); continue;
 			}
 			if (!strncmp(t, "open:", 5)) { void ui_demo_open(int); ui_demo_open(atoi(t + 5)); continue; }	// an app by its tile
+			if (!strcmp(t, "idle")) { extern int sim_backlight_dark; setting_t *s = ui_setting(SET_DIM); printf("%d:%s:saved=%d:dark=%d:wake=%d|", s->v, s->values[s->v], *slot(SET_DIM), sim_backlight_dark, ui_wake_on_signal()); continue; }
 			if (!strcmp(t, "cbmod")) { extern int sim_cb_fm, sim_cb_uk; printf("cb=%s%s|", sim_cb_fm ? "FM" : "AM", sim_cb_uk ? "+UK" : ""); continue; }	// EA7JRS: tests: CB radio's AM / FM
 			if (!strcmp(t, "mycall")) { strcpy(saved.call, "N0CALL"); saved.ssid = 9; continue; }	// APRS+: a callsign for the APRS demo
 			if (!strcmp(t, "aprsdemo")) {	// APRS+: APRS stations, a message and an object, as if heard

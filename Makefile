@@ -152,6 +152,7 @@ test: sim
 	gcc -O2 -w -DM17_TEST -Isrc -o build/dig_air_test tests/dig_air_test.c src/m17.c src/m17meta.c src/fsk4.c src/c2/codec2_fixed_3200.c src/c2/codec2_hifi_3200_dec.c src/c2/pack.c src/nxdn.c src/nxdntx.c src/nxdnfec.c src/ambe.c src/conceal.c -lm
 	./build/dig_air_test -c
 	sh tests/rows_test.sh
+	sh tests/idle_test.sh
 	sh tests/aprsf_test.sh
 	sh tests/dmrroute_test.sh
 	sh tests/beeplvl_test.sh
