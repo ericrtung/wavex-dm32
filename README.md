@@ -127,7 +127,14 @@ sh wasm/build.sh                     # the browser emulator on wavexradio.com
 make demo                            # the browser emulator, served on your computer
 ```
 
-`src/` builds byte-for-byte into `firmware/wavex-dm32-1.7.bin`. Personal builds: `make EXTRA=-DWAVEX_MINE` adds your own channel list as a zone; make `src/mine.h` from a CHIRP .csv with `tools/gen_mine.py` (it is never part of this repository).
+`firmware/wavex-dm32-1.7.bin` is the published 1.7 image; `make` builds the current checkout. Personal builds: `make EXTRA=-DWAVEX_MINE` adds your own channel list as a zone; make `src/mine.h` from a CHIRP .csv with `tools/gen_mine.py` (it is never part of this repository).
+
+### UI layout
+
+- [`src/ui.h`](src/ui.h) is the radio-facing interface. [`src/ui/core.c`](src/ui/core.c) owns the active screen, routes keys and transitions, and coordinates the older apps still under [`src/ui/legacy/`](src/ui/legacy/).
+- The separately compiled screens own their own state. [`app_views.c`](src/ui/app_views.c) dispatches drawing and keys for migrated apps. Shared list, overlay, chrome, drawing and formatting code lives beside them. [`preferences.c`](src/ui/preferences.c) owns the Settings values and saved layout; [`settings_view.c`](src/ui/settings_view.c) owns navigation through those values.
+- [`tick.c`](src/ui/tick.c) calls the UI phases in order. Keep background services independent of which screen is open where appropriate (for example RDS while FM plays); don't move destructive event reads or expiry across the redraw gates. Keep partial redraws in the owning screen: the physical display has no framebuffer.
+- The firmware, desktop simulator, sanitizer build, and browser emulator share the `UI_SRC` list in [`Makefile`](Makefile). For UI changes, `make sim && sh tests/flicker_test.sh` checks partial redraws, and `make asan` exercises the simulator under address and undefined-behavior sanitizers.
 
 ## Status
 
