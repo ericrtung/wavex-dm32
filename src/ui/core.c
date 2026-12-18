@@ -10,6 +10,8 @@
 #include "chrome.h"
 #include "channel_views.h"
 #include "call_view.h"
+#include "digital_views.h"
+#include "message_views.h"
 #include "sstv_view.h"
 #include "morse.h"
 #include "clock.h"
@@ -180,95 +182,6 @@ void app_title(const char *t)
 }
 
 #include "boot.h"
-// ---- Text: DMR texts in DMR, WaveX texts (UV-32 / AR-5RM) otherwise; multi-tap typing ----
-static char tx_comp[51]; static int tx_clen, tx_tapkey = -1, tx_tapi; static uint32_t tx_tap_ms;
-// the line being typed (Text, Chats): its rounded box painted once, the end of the text and the cursor in it (typing
-// redraws only this, not the texts above)
-static void compose_draw(const char *empty)
-{
-	const char *s = tx_comp;
-	while (*s && gfx_text_w(&f_small, s) > 190) s++;
-	int w = gfx_text_w(&f_small, s);
-	gfx_item_t it[2] = { { &f_small, 14, 262, tx_clen ? C_TEXT : C_DIM, tx_clen ? s : empty }, { &f_small, (int16_t)(14 + w), 261, C_BLUE, "|" } };
-	gfx_text_round(CARD_X, 256, CARD_W, 32, 12, C_CARD, C_BG, it, tx_clen ? 2 : 1);
-}
-static void text_draw(int full)
-{
-	char t[80], *p;
-	int dmr = rv.mode == 1;
-	if (full) {
-		{ char tt[80], *tp = put_freq(tt, rv.hz, 3); put_s(tp, dmr ? " DMR" : " MHz"); app_title(tt); }	// the frequency texts go out on, not just "Text"
-		gfx_text_c(&f_tiny, SAFE_W / 2, 294, dmr ? (radio_dst_group() ? "OK: send to the talk group   *: delete" : "OK: send to the private ID   *: delete") : "OK send   * # delete   P1 P2 quick texts", C_DIM, C_BG);	// 1.7 (GitHub #75): a private channel's
-	}
-	gfx_fill(0, 50, SAFE_W, 200, C_BG);
-	if (!dmr && wxt.syncs) {		// what the receiver made of what it heard (for checking with another radio)
-		p = put_s(t, "Heard "); p = put_u(p, wxt.syncs, 1, ' '); p = put_s(p, "   good "); p = put_u(p, wxt.good, 1, ' ');
-		p = put_s(p, "   bad "); put_u(p, wxt.bad, 1, ' ');
-		gfx_text_c(&f_tiny, SAFE_W / 2, 50, t, C_DIM, C_BG);
-	}
-	int y = 246;
-	int n = dmr ? dmr_nmsg : wxt.n;
-	if (!n) {
-		empty_card_at(60, IC_CHAT, C_GREEN, "No texts yet", dmr ? "Texts to and from this talk group" : "Texts with WaveX UV-32 and",
-			      dmr ? "show up here" : "AR-5RM radios on this frequency");
-	}
-	for (int i = n - 1; i >= 0 && y > 60; i--) {
-		const char *s; int mine, st = 0;
-		if (dmr) { s = dmr_msgs[i].text; mine = dmr_msgs[i].mine; }
-		else { s = wxt.log[i].t; mine = wxt.log[i].st != WX_GOT; st = wxt.log[i].st; }
-		char ln[3][52];
-		int lines = text_wrap(s, ln), w = 0;
-		for (int l = 0; l < lines; l++) { int lw = gfx_text_w(&f_tiny, ln[l]); if (lw > w) w = lw; }
-		w += 16;
-		int h = lines * 16 + 8;
-		if (mine && !dmr) {
-			const char *cap = st == WX_OK ? "Delivered" : st == WX_FAIL ? "Not delivered" : "Sending...";
-			gfx_text_r(&f_tiny, 214, y - 12, cap, st == WX_FAIL ? C_RED : C_DIM, C_BG);
-			y -= 14;
-		} else if (!mine) {
-			p = put_s(t, "From ");
-			if (dmr) put_u(p, dmr_msgs[i].src, 1, ' '); else put_u(p, wxt.log[i].from, 1, ' ');
-			gfx_text(&f_tiny, 10, y - 12, t, C_DIM, C_BG);
-			y -= 14;
-		}
-		y -= h;
-		if (y < 68) break;
-		int x = mine ? 214 - w : 6;
-		gfx_round(x, y, w, h, 10, mine ? C_BLUE : C_GROUP, C_BG);
-		for (int l = 0; l < lines; l++) gfx_text(&f_tiny, x + 8, y + 4 + l * 16, ln[l], mine ? C_WHITE : C_TEXT, mine ? C_BLUE : C_GROUP);
-		y -= 6;
-	}
-	compose_draw(dmr ? "Type a DMR text" : "Type a text");
-}
-static void text_key(int k)
-{
-	if (k >= K_0 && k <= K_9) {
-		int d = k - K_0;
-		const char *set = taps[d];
-		int n = (int)strlen(set);
-		if (d == tx_tapkey && tx_tap_ms < 1000 && tx_clen) { tx_tapi = (tx_tapi + 1) % n; tx_comp[tx_clen - 1] = set[tx_tapi]; }
-		else if (tx_clen < 50) { tx_tapi = 0; tx_comp[tx_clen++] = set[0]; tx_comp[tx_clen] = 0; }
-		tx_tapkey = d; tx_tap_ms = 0;
-		compose_draw("");	// (only the line typed: the texts above don't blink)
-		return;
-	}
-	tx_tapkey = -1;
-	if (k == K_P1 || k == K_P2) {		// quick texts, one after another
-		static const char *const quick[] = { "OK", "YES", "NO", "ON MY WAY", "CALL ME", "WHERE ARE YOU?", "BE RIGHT BACK", "ALL GOOD", "73" };
-		static int qi = -1; int nq = (int)(sizeof quick / sizeof quick[0]);
-		qi = k == K_P2 ? (qi + 1) % nq : (qi + nq - 1) % nq;
-		strcpy(tx_comp, quick[qi]); tx_clen = (int)strlen(tx_comp);
-		compose_draw(""); return;
-	}
-	if ((k == K_STAR || k == K_HASH) && tx_clen) { tx_comp[--tx_clen] = 0; compose_draw(rv.mode == 1 ? "Type a DMR text" : "Type a text"); return; }	// both delete (the polarity finds itself)
-	if (k == K_OK && tx_clen) {
-		// keypad letters are upper case; the other radios show them as typed
-		if (radio_text_send(tx_comp)) { tx_clen = 0; tx_comp[0] = 0; text_draw(0); }
-		else toast(radio_tx_why()[0] ? radio_tx_why() : "Still sending the last one");
-		return;
-	}
-}
-
 // ---- tools: key test, battery, about ----
 
 static const char *const key_names[K_COUNT] = { "", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "#",
@@ -568,104 +481,6 @@ static void recent_draw(void) { list_draw(&active_list, "Recent", recent_hint())
 
 // ---- distance on the ground, flat-earth (fine for radio range): 0.1 miles ----
 __attribute__((unused)) static uint32_t isqrt64(uint64_t v) { uint64_t r = 0, b = (uint64_t)1 << 62; while (b > v) b >>= 2; while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; } return (uint32_t)r; }
-static void chats_open_dmr(const char *from, const char *text); static int chats_unread(void);
-#include "legacy/inbox.inc"	// EA7JRS: MESSAGES and its Inbox
-
-// ---- pager: POCSAG and FLEX pages on a pager frequency ----
-// 1.2: DAPNET's 439.9875 (amateur paging, Europe and beyond) and the frequency you were on (tune the VFO to your local
-// pager frequency, then open the app), and your channel back when the app closes, as APRS does (Discord: where is the
-// POCSAG frequency?)
-// FLEX (1600 bps, 2-level) is decoded on all of them: 169.650 is the Dutch P2000
-static const uint32_t pager_hz[] = { 152007500, 152240000, 157450000, 158100000, 163250000, 169650000, 439987500, 0 };
-#define NPAGER ((int)(sizeof pager_hz / sizeof pager_hz[0]))
-static int pager_i, pg_moved, pg_pv, pg_pz, pg_pi; static uint32_t pg_ph;
-static uint32_t pager_freq(int i) { return pager_hz[i] ? pager_hz[i] : pg_ph ? pg_ph : pager_hz[0]; }
-static void pager_restore(void)
-{
-	if (!pg_moved) return;
-	pg_moved = 0;
-	if (rf.hz != pager_freq(pager_i)) return;	// tuned elsewhere meanwhile: leave it there
-	if (pg_pv) radio_vfo(pg_ph); else radio_select(pg_pz, pg_pi);
-}
-static int page_view = -1;
-static void pfx_load(void)	// the capcode filter: 1.5: x[46..48] the digits as a number (24 bits), x[49] how many (0: none)
-{
-	uint32_t v = xbits(46, 0, 24); uint8_t n = saved.x[49];
-	if (n > 7 || v > 9999999u) { n = 0; v = 0; }
-	pager_pfx = v; pager_pfxn = n;
-}
-static void pfx_key(int k)	// 0-9 add a digit (an eighth starts over), * takes one off, # clears
-{
-	uint32_t v = pager_pfx; int n = pager_pfxn;
-	if (k >= K_0 && k <= K_9) { if (n >= 7) { v = 0; n = 0; } v = v * 10 + (uint32_t)(k - K_0); n++; }
-	else if (k == K_STAR) { if (n) { v /= 10; n--; } }
-	else { v = 0; n = 0; }
-	pager_pfx = v; pager_pfxn = (uint8_t)n;
-	xbits_set(46, 0, 24, v); saved.x[49] = (uint8_t)n; settings_dirty();
-}
-static void pager_row(int i, char *a, char *b)	// 1.6: the capcode, then the page on two lines (tall rows); its time on the right
-{
-	const page_t *pg = &pages[i];
-	char *p = put_s(a, pg->baud == 16 ? "FLEX " : "RIC "); p = put_u(p, pg->ric, 1, ' '); *p++ = '\n';
-	strncpy(p, pg->text, PAGER_TXT - 1); p[PAGER_TXT - 1] = 0;
-	int h = pg->hour; if (!ui_setting(SET_HOURS)->v) h = h % 12 ? h % 12 : 12;
-	p = put_u(b, (uint32_t)h, 1, ' '); *p++ = ':'; put_u(p, pg->minute, 2, '0');
-}
-static void pager_lines(void);
-static void pager_draw(void)
-{
-	char t[80], *p;
-	if (page_view >= 0 && page_view < npages) {
-		const page_t *pg = &pages[page_view];
-		app_title("Page");
-		gfx_round(CARD_X, 52, CARD_W, 224, 14, C_CARD, C_BG);
-		p = put_s(t, "RIC "); p = put_u(p, pg->ric, 1, ' '); p = put_s(p, pg->numeric ? "  numeric  " : "  text  "); p = put_u(p, (uint32_t)pg->baud * 100 + (pg->baud == 5 ? 12 : 0), 1, ' '); put_s(p, " bd");
-		gfx_text(&f_small, 14, 60, t, C_DIM, C_CARD);
-		int n = (int)strlen(pg->text), pitch = n <= 40 ? 30 : n <= 100 ? 21 : 17;	// the text, wrapped at words; long ones smaller
-		const font_t *f = n <= 40 ? &f_med : n <= 100 ? &f_small : &f_tiny;
-		const char *s = pg->text;
-		for (int y = 90; *s && y + pitch <= 274; y += pitch) {
-			int k = 0, sp = 0;
-			for (; s[k] && k < 46; k++) {
-				t[k] = s[k]; t[k + 1] = 0;
-				if (gfx_text_w(f, t) > CARD_W - 20) break;
-				if (s[k] == ' ') sp = k;
-			}
-			if (s[k] && s[k] != ' ' && sp) k = sp;		// not in the middle of a word
-			if (!k) k = 1;
-			t[k] = 0; gfx_text(f, 14, y, t, C_TEXT, C_CARD);
-			s += k; while (*s == ' ') s++;
-		}
-		gfx_text_c(&f_tiny, SAFE_W / 2, 288, "Back: the list", C_DIM, C_BG);
-		return;
-	}
-	list_draw(&active_list, "Pager  (receive only)", "");	// (GitHub point 43: what it is, and how pages get to it)
-	if (!npages) empty_card(IC_PAGER, C_PURPLE, "Receives POCSAG and FLEX", "Sent by a paging network (DAPNET)");	// 1.7: (it was a pixel too wide)
-	pager_lines();
-}
-static void pager_lines(void)		// the channel and the capcode filter under the list: each line painted whole
-{
-	char t[80], *p;
-	p = put_freq(t, rv.hz, 4); p = put_s(p, pager_hz[pager_i] == 439987500 ? " DAPNET  syncs " : pager_hz[pager_i] == 169650000 ? " FLEX   syncs " : !pager_hz[pager_i] ? " yours  syncs " : " MHz   syncs "); put_u(p, pager_hz[pager_i] == 169650000 ? flex_syncs : pocsag_syncs, 1, ' ');
-	line_c(&f_tiny, 272, 16, 274, t, C_CYAN);
-	if (pager_pfxn) {	// the capcode filter: the digits typed, the rest as x
-		p = put_s(t, "Capcode ");
-		uint32_t d = 1; for (int i = 1; i < pager_pfxn; i++) d *= 10;
-		for (int i = 0; i < 7; i++) { if (i < pager_pfxn) { *p++ = (char)('0' + pager_pfx / d % 10); d = d > 1 ? d / 10 : 1; } else *p++ = 'x'; }
-		*p = 0;
-		put_s(p, "   *: del  #: all");
-		line_c(&f_tiny, 288, 22, 290, t, C_ORANGE);
-	} else line_c(&f_tiny, 288, 22, 290, "P1 P2: channel   OK: read   0-9: filter", C_DIM);	// 1.7: with colons
-}
-static void pager_open(void)
-{
-	page_view = -1; pfx_load();
-	if (!pg_moved) { pg_moved = 1; pg_pv = radio_is_vfo(); pg_pz = radio_zone(); pg_pi = radio_index(); pg_ph = rv.hz; }
-	radio_vfo(pager_freq(pager_i));
-	radio_decoders(DEC_PAGER);
-	list_set(&active_list, npages, 0, pager_row); list_tall(&active_list);
-}
-
 
 // ---- contacts (1.7: contacts.inc, a page for each mode) ----
 // DMR privacy (crypt.h) in saved.x: [64] type, [65..66] basic key, [67] key ID, [68..99] key (the PC page), [100] encrypt TX
@@ -674,7 +489,6 @@ void ui_crypt_apply(void)
 	crypt_set(saved.x[64], (uint16_t)(saved.x[65] << 8 | saved.x[66]), saved.x[67], &saved.x[68], saved.x[100]);
 }
 void ui_reapply(void) { analog_apply(); ui_crypt_apply(); }
-static int key_present(void) { for (int i = 0; i < 32; i++) if (saved.x[68 + i]) return 1; return 0; }
 // 1.2.1: the standard DCS code in a 23-bit word the chip read off the air (0x69 / 0x6A), which can sit at any
 // rotation and either way up, as the stock firmware's code search takes it. An inverted code is also some other
 // code the right way up (D023I = D047N): "own", the channel's code, is tried first so the answer is in its terms.
@@ -752,10 +566,6 @@ static void keys11_tick(uint32_t ms)
 	k11_bypass = 1; ui_key2(k); k11_bypass = 0;	// let go quickly: the key's normal job
 }
 
-#include "legacy/gw.inc"		// APRS+: Reflectors, the gateways of hotspots and repeaters (Copyright (C) 2026 Manuel - EA7JRS)
-static uint8_t chat_from_ct; static void chats_with(uint32_t peer, int group);	// (chats.inc: PR #162, a contact's chat from Contacts)
-#include "legacy/contacts.inc"	// 1.7: Contacts, a page for each mode
-#include "legacy/chats.inc"	// DMR chats, by person or talk group (PR #162, David Arroyo)
 #include "ssdv.h"
 
 static void app_draw(void)
@@ -815,7 +625,7 @@ void ui_prepare_call_interrupt(void)
 
 void open_app(ui_app_t id)
 {
-	fm_reset_view(); msg_from = 0;	// (EA7JRS: MESSAGES sets it again after)
+	fm_reset_view(); msgs_reset_origin();	// (EA7JRS: MESSAGES sets it again after)
 	if (screen == S_APP && app_id == A_GW && id != A_GW) gw_leave();
 	if (screen == S_APP && app_id == A_SSDV && id != A_SSDV) ssdv_leave();
 	if (screen == S_APP && app_id == A_SSTV && id != A_SSTV) { radio_decoders(0); sstv_leave(); }	// (EA7JRS)
@@ -827,7 +637,7 @@ void open_app(ui_app_t id)
 	if (id == A_SCOPE) scope_app_open();
 	if (id == A_HUNT) hunt_open();
 	if (id == A_TEXT) { radio_text_listen(1); led_unread &= (uint8_t)~2; unread_txt = 0; }
-	if (id == A_CHATS) { if (!chat_keep) { chv = CHV_LIST; active_list.row = 0; chat_from_ct = 0; } chat_keep = 0; led_unread &= (uint8_t)~2; unread_txt = 0; }
+	if (id == A_CHATS) { chats_enter(); led_unread &= (uint8_t)~2; unread_txt = 0; }
 	if (id == A_RECENT || id == A_CALL) { led_unread &= (uint8_t)~8; missed_calls = 0; }	// 1.6: the missed calls seen
 	if (id == A_MSGS || id == A_INBOX) { led_unread &= (uint8_t)~2; unread_txt = 0; }	// 1.6: MESSAGES (PR #133) shows the DMR texts too: the top bar's message icon goes
 	if (id == A_GAME) games_open();
@@ -910,7 +720,7 @@ static void app_key(int k)
 	if (k == K_BACK && app_id == A_CHANNELS && channels_back()) return;
 	if (k == K_BACK && app_id == A_CONTACTS && contacts_back()) return;
 	if (k == K_BACK && app_id == A_SAT && sats_back(&active_list)) return;
-	if (k == K_BACK && app_id == A_PAGER && page_view >= 0) { page_view = -1; pager_draw(); return; }
+	if (k == K_BACK && app_id == A_PAGER && pager_back()) return;
 	if (app_id == A_SSTV && sstv_key(k)) return;	// typing its frequency
 	if (k == K_BACK && app_id == A_APRS && aprs_back_key()) return;
 	if (app_id == A_LIGHT) { gfx_clear(C_BG); backlight(1); if (light_home) { light_home = 0; screen = S_HOME; home_draw(); } else open_app(A_TOOLS); return; }	// any key: the light off (the white border too)
@@ -922,7 +732,7 @@ static void app_key(int k)
 		if (app_id == A_WAYPT) { if (!waypt_back()) open_app(A_TOOLS); return; }	// 1.7: a point, typing: back to the list first
 		if (app_id == A_DTMF) { if (!dtmf_back()) open_app(A_TOOLS); return; }
 		if (app_id == A_WIRESX) { if (!wiresx_back()) dvapps_back(A_WIRESX); return; }
-		if (app_id == A_INBOX || app_id == A_CHATS || (msg_from && (app_id == A_APRS || app_id == A_PAGER || app_id == A_TEXT))) { msgs_back(app_id); return; }	// EA7JRS: back to MESSAGES
+		if (msgs_should_return(app_id)) { msgs_back(app_id); return; }	// EA7JRS: back to MESSAGES
 		if (app_id == A_GW) { if (!gw_back()) dvapps_back(A_GW); return; }
 		if (app_id == A_SSDV || app_id == A_SSTV) { images_back(app_id); return; }	// EA7JRS (PR #123): back to IMAGES
 		if (app_id == A_NET) { open_app(A_TOOLS); return; }
@@ -933,12 +743,9 @@ static void app_key(int k)
 	switch (app_id) {
 	case A_INBOX: inbox_key(k); break;	// EA7JRS
 	case A_CHATS: chats_key(k); break;
-	case A_MSGS:
-		if (k == K_UP || k == K_DOWN) { if (list_key(&active_list, k)) list_hint(&active_list, msg_apps[active_list.selected < NMSGAPPS ? active_list.selected : 0].what); break; }	// (only the rows and the line under them)
-		if (k == K_OK || (k >= K_1 && k <= K_5)) { int i = k == K_OK ? active_list.selected : k - K_1; if (i < NMSGAPPS) msgs_open(i); }
-		break;
 	case A_IMAGES: images_key(k); return;
 	case A_DV: dvapps_key(k); return;
+	case A_MSGS: msgs_key(k); return;
 	case A_TOOLS: tools_key(k); return;
 	case A_TONE:
 		if (k == K_OK) { int f = tonefind.kind; tone_leave(1); toast(f ? "Kept: receive and transmit" : "Nothing found"); open_app(A_TOOLS); return; }
@@ -980,13 +787,7 @@ static void app_key(int k)
 		if (list_key(&active_list, k)) list_hint(&active_list, recent_hint());
 		break;
 	case A_CONTACTS: contacts_key(k); break;
-	case A_PAGER:
-		if (page_view >= 0) { if (k == K_BACK) { page_view = -1; pager_draw(); } return; }
-		if ((k >= K_0 && k <= K_9) || k == K_STAR || k == K_HASH) { pfx_key(k); pager_lines(); return; }	// (only the lines that change)
-		if (k == K_P1 || k == K_P2) { pager_i = (pager_i + (k == K_P2 ? 1 : NPAGER - 1)) % NPAGER; radio_vfo(pager_freq(pager_i)); pager_lines(); return; }
-		if (k == K_OK && active_list.count) { page_view = active_list.selected; pager_draw(); return; }
-		list_key(&active_list, k);
-		break;
+	case A_PAGER: pager_key(k); return;
 	case A_DUAL:
 		dual_key(k);
 		dual_part();	// (only what changed: the card and on / off)
@@ -1365,11 +1166,10 @@ void ui_tick_start(uint32_t ms)
 
 void ui_tick_input_and_inbox(uint32_t ms)
 {
-	tx_tap_ms += ms;
+	text_elapsed(ms);
 	nument_tick();
 	{ static uint8_t once; if (!once) { once = 1; if (saved.x[136] == 1) radio_dual(1); } }	// 1.3: dual watch as it was at power-off
-	{ static uint32_t up_ms, ib_seq; up_ms += ms; inbox_clock(rv.hour, rv.minute, up_ms / 60000u); dmr_clock_min = (uint16_t)(rv.hour * 60 + rv.minute);	// EA7JRS: the inbox's clock; a new message shows
-	  if (inbox_seq != ib_seq) { ib_seq = inbox_seq; if (screen == S_APPS) apps_draw(); else if (screen == S_APP && (app_id == A_INBOX || app_id == A_MSGS) && inbox_seq != inbox_drawn_seq) app_draw(); } }	// (not again for what it showed when opened)
+	msgs_publish_clock(ms);
 	keys11_tick(ms); star_tick(ms); gw_tick(ms); contacts_tick(ms); ssdv_tick(); ui_name_entry_tick(ms); channel_delete_elapsed(ms); trackapp_elapsed(ms); if (skip_ms < 999999) skip_ms += ms;
 	weather_tick(ms); weather_alert_tick(ms); sleep11_tick(ms); pass_alarm_tick(ms);
 }
@@ -1541,7 +1341,7 @@ void ui_tick_live(uint32_t ms)
 			if (page_snd && !page_wake) { page_snd = 0; chime(); }
 			if (pager_seq != seen) { seen = pager_seq; if (v != 2) { page_wake = 1; page_snd = v == 0; } }
 		}
-		{ int pn = pocsag_new(); if (pn && !(screen == S_APP && app_id == A_PAGER)) led_unread |= 4; if (pn && screen == S_APP && app_id == A_PAGER && page_view < 0) { list_set(&active_list, npages, 0, pager_row); list_tall(&active_list); pager_draw(); } }
+		if (pager_refresh()) led_unread |= 4;
 		if (sstv_new() && screen == S_APP && app_id == A_SSTV) sstv_status();
 		if (ui_is_app(A_SCOPE)) scope_app_refresh();
 		if (ui_is_app(A_HUNT)) hunt_refresh();
@@ -1617,9 +1417,7 @@ static void message_and_monitor_refresh(void)
 	if (screen == S_APP && app_id == A_SAT) sats_refresh(&active_list);
 	p25_track();
 	if (screen == S_APP && app_id == A_P25) p25_draw(0);
-	{ static uint32_t ts1, ts2; if (screen == S_APP && app_id == A_TEXT && (wxt.seq != ts1 || dmr_msg_seq != ts2)) { ts1 = wxt.seq; ts2 = dmr_msg_seq; text_draw(0); } }
-	if (screen == S_APP && app_id == A_CHATS && dmr_msg_seq != chat_drawn_seq && chv != CHV_NEW) { if (chv == CHV_CHAT) chat_draw(0); else chats_draw(); }	// Chats: a text in, or yours sent
-	{ static uint32_t vs; if (screen == S_APP && app_id == A_CHATS && chv == CHV_CHAT && chat_via_sig() != vs) { vs = chat_via_sig(); chat_via(); } }	// another channel: says where texts go now
+	text_and_chats_refresh();
 	signals_refresh();
 }
 

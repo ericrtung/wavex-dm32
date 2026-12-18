@@ -1,4 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "message_views.h"
+#include "aprs_app.h"
+#include "chrome.h"
+#include "clock.h"
+#include "dmr.h"
+#include "draw.h"
+#include "fonts.h"
+#include "format.h"
+#include "icons.h"
+#include "iddb.h"
+#include "inbox.h"
+#include "launcher.h"
+#include "list.h"
+#include "mini.h"
+#include "route.h"
+#include "ui.h"
+
 // Copyright (C) 2026 Manuel - EA7JRS
 // WaveX DM-32, APRS+: MESSAGES > Inbox: everything received as text, newest first (inbox.c). New ones bright, read
 // ones dimmed. OK: the message whole; there Up / Down the next one, #: open it where it came from (APRS messages, the
@@ -19,11 +36,11 @@ static void msg_row(int i, char *a, char *b)
 	int u = msg_apps[i].app == A_INBOX ? inbox_unread() : msg_apps[i].app == A_CHATS ? chats_unread() : 0;
 	if (u) { p = put_s(p, "  ("); p = put_u(p, (uint32_t)u, 1, ' '); put_s(p, " new)"); }
 }
-static void msgs_draw(void)
+void msgs_draw(void)
 {
 	inbox_drawn_seq = inbox_seq;
-	if (active_list.row != msg_row || active_list.count != NMSGAPPS) list_set(&active_list, NMSGAPPS, 0, msg_row);
-	list_draw(&active_list, "Messages", msg_apps[active_list.selected < NMSGAPPS ? active_list.selected : 0].what);
+	if (ui_screen_list()->row != msg_row || ui_screen_list()->count != NMSGAPPS) list_set(ui_screen_list(), NMSGAPPS, 0, msg_row);
+	list_draw(ui_screen_list(), "Messages", msg_apps[ui_screen_list()->selected < NMSGAPPS ? ui_screen_list()->selected : 0].what);
 }
 static int inb_wrap(const char *s, char out[4][56])	// word wrap for the small font, 188 pixels, up to 4 lines
 {
@@ -63,10 +80,10 @@ static void inb_row(int i, char *a, char *b)	// 1.6: who, then the message on tw
 static void inb_list(void)
 {
 	uint32_t dim = 0; for (int i = 0; i < ninbox && i < 32; i++) if (!inbox[i].unread) dim |= 1u << i;
-	if (active_list.row != inb_row || active_list.count != ninbox) list_set(&active_list, ninbox, active_list.row == inb_row ? active_list.selected : 0, inb_row);
-	active_list.small = 1; active_list.dimmed = dim; list_tall(&active_list);
+	if (ui_screen_list()->row != inb_row || ui_screen_list()->count != ninbox) list_set(ui_screen_list(), ninbox, ui_screen_list()->row == inb_row ? ui_screen_list()->selected : 0, inb_row);
+	ui_screen_list()->small = 1; ui_screen_list()->dimmed = dim; list_tall(ui_screen_list());
 }
-static void inbox_draw(int full)
+void inbox_draw(int full)
 {
 	char t[80], *p;
 	inbox_drawn_seq = inbox_seq;
@@ -96,11 +113,11 @@ static void inbox_draw(int full)
 	inb_list();
 	int u = inbox_unread();
 	p = put_s(t, "Inbox"); if (u) { p = put_s(p, "  "); p = put_u(p, (uint32_t)u, 1, ' '); put_s(p, " new"); }
-	if (full && !redraw_soft) gfx_fill(0, 0, SAFE_W, SAFE_H, C_BG);
-	list_draw(&active_list, t, "OK: the whole message");	// 1.6: each row shows its kind and time
+	if (full && !ui_app_repainting()) gfx_fill(0, 0, SAFE_W, SAFE_H, C_BG);
+	list_draw(ui_screen_list(), t, "OK: the whole message");	// 1.6: each row shows its kind and time
 	(void)full;
 }
-static void inbox_key(int k)
+void inbox_key(int k)
 {
 	if (inb_view >= 0) {
 		if (k == K_UP || k == K_DOWN) { int n = inb_view + (k == K_DOWN ? 1 : -1); if (n >= 0 && n < ninbox) { inb_view = n; inbox_draw(1); } return; }
@@ -110,13 +127,13 @@ static void inbox_key(int k)
 			else if (ty == IN_POCSAG || ty == IN_FLEX) { open_app(A_PAGER); msg_from = 1; }
 			else if (ty == IN_DMR) { chats_open_dmr(inbox[was].from, inbox[was].text); msg_from = 1; }	// its chat (chats.inc)
 			else if (ty == IN_WAVEX) { open_app(A_TEXT); msg_from = 1; }
-			else { screen = S_HOME; home_draw(); }
+			else { ui_open_home(); }
 		}
 		return;
 	}
 	if (!ninbox) return;
-	if (k == K_UP || k == K_DOWN) { list_key(&active_list, k); return; }	// (list_key draws the rows it changes: no blink)
-	if (k == K_OK) { inb_view = active_list.selected; inbox_draw(1); }
+	if (k == K_UP || k == K_DOWN) { list_key(ui_screen_list(), k); return; }	// (list_key draws the rows it changes: no blink)
+	if (k == K_OK) { inb_view = ui_screen_list()->selected; inbox_draw(1); }
 }
 static void msgs_open(int i)
 {
@@ -125,9 +142,39 @@ static void msgs_open(int i)
 	msg_from = 1;
 	if (a == A_APRS) aprs_open_msgs();
 }
-static void msgs_back(int app)	// back to MESSAGES, on that app's row
+void msgs_back(ui_app_t app)	// back to MESSAGES, on that app's row
 {
 	int i = 0; while (i < NMSGAPPS - 1 && msg_apps[i].app != app) i++;
-	open_app(A_MSGS); list_set(&active_list, NMSGAPPS, i, msg_row); msgs_draw();
+	open_app(A_MSGS); list_set(ui_screen_list(), NMSGAPPS, i, msg_row); msgs_draw();
 }
-static int inbox_back(void) { if (inb_view < 0) return 0; inb_view = -1; active_list.row = 0; inbox_draw(1); return 1; }
+int inbox_back(void) { if (inb_view < 0) return 0; inb_view = -1; ui_screen_list()->row = 0; inbox_draw(1); return 1; }
+
+void msgs_key(int k)
+{
+	if (k == K_UP || k == K_DOWN) { if (list_key(ui_screen_list(), k)) list_hint(ui_screen_list(), msg_apps[ui_screen_list()->selected < NMSGAPPS ? ui_screen_list()->selected : 0].what); return; }	// (only the rows and the line under them)
+	if (k == K_OK || (k >= K_1 && k <= K_5)) { int i = k == K_OK ? ui_screen_list()->selected : k - K_1; if (i < NMSGAPPS) msgs_open(i); }
+	return;
+}
+
+void msgs_reset_origin(void) { msg_from = 0; }
+
+int msgs_should_return(ui_app_t app)
+{
+	return app == A_INBOX || app == A_CHATS ||
+	       (msg_from && (app == A_APRS || app == A_PAGER || app == A_TEXT));
+}
+
+void msgs_publish_clock(uint32_t ms)
+{
+	static uint32_t up_ms, seen;
+	up_ms += ms;
+	inbox_clock(rv.hour, rv.minute, up_ms / 60000u);
+	dmr_clock_min = (uint16_t)(rv.hour * 60 + rv.minute);
+	if (inbox_seq == seen) return;
+	seen = inbox_seq;
+	if (ui_screen_current() == S_APPS) apps_draw();
+	else if (inbox_seq != inbox_drawn_seq) {
+		if (ui_is_app(A_INBOX)) inbox_draw(1);
+		else if (ui_is_app(A_MSGS)) msgs_draw();
+	}
+}
