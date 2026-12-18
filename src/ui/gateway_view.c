@@ -38,7 +38,7 @@
 //   XLX through DMRGateway (its [XLX Network], DMRGateway.cpp; Base=64000 in its DMRGateway.ini, as Pi-Star): on the
 //     XLX slot (Slot=, 1 in its .ini) a private call to Base+4000+nnn links XLXnnn, to Base+1..26 module A..Z, to
 //     Base unlinks, to Base+1000 says the link (a voice prompt); talk on TG 6 (TG=).
-// Included by the UI shell after wx11.inc. Settings: radio.c (Gateways).
+// Gateway radio settings are applied by radio.c.
 #include "dstar_refl.h"
 #include "m17_refl.h"
 

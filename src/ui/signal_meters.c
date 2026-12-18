@@ -216,6 +216,7 @@ void tone_leave(int keep)
 }
 void tone_key(int k)
 {
+	if (k == K_OK) { int f = tonefind.kind; tone_leave(1); ui_toast(f ? "Kept: receive and transmit" : "Nothing found"); open_app(A_TOOLS); return; }
 	if (k == K_STAR) tonefind_reset();
 	else if (k == K_HASH) { saved.x[45] ^= 1; tonefind_dcs_swap = saved.x[45] & 1; settings_dirty(); tonefind_reset(); ui_toast(saved.x[45] & 1 ? "DCS read upside down" : "DCS read as it comes"); }
 	else return;

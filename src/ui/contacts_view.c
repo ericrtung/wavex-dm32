@@ -38,7 +38,6 @@ static int key_present(void) { for (int i = 0; i < 32; i++) if (saved.x[68 + i])
 //   (Discord: "talk groups I loaded with the CPS don't show up in Contacts").
 //   P25, NXDN, dPMR: the talk groups (or IDs) you keep names for (chans.h, the names table the PC writes too).
 //   YSF: WIRES-X rooms (OK connects on a YSF channel). FM: your MDC ID. The last page: the 16 receive lists.
-// Included by the UI shell after wx11.inc and gw.inc.
 enum { CT_DMR, CT_P25, CT_NXDN, CT_DPMR, CT_YSF, CT_FM, CT_RXL, CT_N };
 static const char *const ct_title[CT_N] = { "DMR contacts", "P25 talk groups", "NXDN talk groups", "dPMR contacts", "YSF rooms", "FM IDs", "RX lists" };
 static const char *const ct_newrow[CT_N] = { "+ New contact", "+ New talk group", "+ New talk group", "+ New contact", "+ New room", "", "" };

@@ -143,7 +143,7 @@ void zones_open(void) { zmap_build(); zdel_z = -1; zones_list_set(zmap_pos(radio
 
 // ---- the channel editor (your zones): Up/Down field, P1 P2 / OK change, digits type, Back saves, * cancels ----
 // 1.7: the rows follow the channel's mode, each digital mode with its own settings (chmode.h). "Default" is the
-// radio's own setting (Contacts, Settings), so a field left alone works as before (the UI pass: "Default" read badly). Included by wx11.inc
+// radio's own setting (Contacts, Settings), so a field left alone works as before.
 #include "chmode.h"
 #include "dstar_refl.h"
 #include "m17_refl.h"

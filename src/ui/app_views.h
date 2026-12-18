@@ -3,5 +3,5 @@
 #include "list.h"
 #include "route.h"
 
-int ui_app_draw(ui_app_t app, ui_list_t *list);
-int ui_app_key(ui_app_t app, ui_list_t *list, int key);
+void ui_app_draw(ui_app_t app, ui_list_t *list);
+void ui_app_key(ui_app_t app, ui_list_t *list, int key);
