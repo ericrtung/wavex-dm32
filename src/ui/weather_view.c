@@ -6,7 +6,31 @@
 //  - Alerts: the SAME headers decoded (same.c), newest first: what, issued when, for how long, where, by whom;
 //  - APRS: the weather stations heard on APRS, nearest first (anywhere in the world, not only where NOAA is);
 //  - Area: up to four SAME county codes; with any set, only alerts for them sound (the others are kept, dimmed).
-// A SAME header for you starts the weather alert screen (wx11.inc) with what it says.
+// A SAME header for you starts the weather alert screen with what it says.
+#include "weather_view.h"
+#include "aprs.h"
+#include "aprs_app.h"
+#include "aprs_fmt.h"
+#include "board.h"
+#include "boot.h"
+#include "chans.h"
+#include "chrome.h"
+#include "draw.h"
+#include "fonts.h"
+#include "format.h"
+#include "geo.h"
+#include "gps.h"
+#include "icons.h"
+#include "list.h"
+#include "mini.h"
+#include "overlay.h"
+#include "preferences.h"
+#include "radio.h"
+#include "rf.h"
+#include "route.h"
+#include "same.h"
+#include "settings.h"
+
 #define WX_FIRST 4
 #define WX_HIST 8
 #define WX_CODES 4			// 1.5: saved.x[178..187], four codes of 20 bits
@@ -19,7 +43,6 @@ static uint32_t wx_cur_age = 0xFFFFFFFFu;	// ms since the newest alert for you
 static uint32_t wx_code(int k) { uint32_t v = xbits(178, 20 * k, 20); return v > 999999 ? 0 : v; }
 static void wx_set_code(int k, uint32_t v) { xbits_set(178, 20 * k, 20, v > 999999 ? 0 : v); settings_dirty(); }
 static int wx_ncodes(void) { int n = 0; for (int k = 0; k < WX_CODES; k++) n += wx_code(k) != 0; return n; }
-static void wxalert_draw(void);	// (wx11.inc)
 static int sc_seg_of(int d)	// the home S-meter's segment of a level (S9 = -93 dBm, 6 dB an S point, 10 dB over S9); -1 under S1
 {
 	if (d >= -93) { int s = 8 + (d + 93) / 10; return s > 14 ? 14 : s; }
@@ -27,7 +50,7 @@ static int sc_seg_of(int d)	// the home S-meter's segment of a level (S9 = -93 d
 	return s < 0 ? -1 : s;
 }
 static color_t wx_level_col(int lv) { return lv >= 3 ? C_RED : lv == 2 ? C_ORANGE : lv == 1 ? RGB(0xF2, 0xDE, 0x3E) : C_DIM; }
-static const same_msg_t *wx_alert_msg(void) { return wx_cur_age < 15u * 60000u && wx_hist_n ? &wx_hist[0] : 0; }	// (wx11.inc)
+static const same_msg_t *wx_alert_msg(void) { return wx_cur_age < 15u * 60000u && wx_hist_n ? &wx_hist[0] : 0; }	//
 static char *put_code(char *p, uint32_t v) { return put_u(p, v, 6, '0'); }
 static char *wx_put_when(char *p, const same_msg_t *m)	// "14:05 UTC for 0:30"
 {
@@ -224,7 +247,7 @@ static void wx_area_draw(int full)
 	gfx_fill(0, 258, SAFE_W, 28, C_BG);
 	gfx_text_c(&f_tiny, SAFE_W / 2, 262, "0-9: type   *: delete   #: clear", C_DIM, C_BG);
 }
-static void weather_draw(void)
+void weather_draw(void)
 {
 	wx_page_title();
 	if (wx_page == WXP_NOAA) wx_noaa_draw(1);
@@ -232,15 +255,15 @@ static void weather_draw(void)
 	else if (wx_page == WXP_APRS) wx_aprs_draw(1);
 	else wx_area_draw(1);
 }
-static void weather_open(void)
+void weather_open(void)
 {
-	toast("Finding your station...");
+	ui_toast("Finding your station...");
 	int best = 0;
 	for (int i = 0; i < 7; i++) {
 		wx_dbm[i] = (int16_t)radio_measure(zone_chan(0, WX_FIRST + i)->rx);
 		if (wx_dbm[i] > wx_dbm[best]) best = i;
 	}
-	active_toast.remaining_ms = 0;
+	ui_overlay_hold(0);
 	wx_detail = 0; wx_edit_n = 0; wx_i = (uint8_t)best; wx_page = WXP_NOAA;
 	if (wx_dbm[best] >= -118) radio_select(0, WX_FIRST + best);	// a NOAA station is heard: on it, as before
 	else {					// none here (outside North America): back where it was, the APRS weather if any
@@ -249,41 +272,40 @@ static void weather_open(void)
 		if (wx_aprs_list(ix)) { wx_page = WXP_APRS; wx_i = 0; }
 	}
 }
-static int weather_key(int k)		// 1: the app is left
+void weather_key(int k)
 {
-	if (k == K_P1 || k == K_P2) { wx_page = (uint8_t)((wx_page + (k == K_P2 ? 1 : WXP_N - 1)) % WXP_N); wx_i = 0; wx_detail = 0; wx_edit_n = 0; weather_draw(); return 0; }
+	if (k == K_P1 || k == K_P2) { wx_page = (uint8_t)((wx_page + (k == K_P2 ? 1 : WXP_N - 1)) % WXP_N); wx_i = 0; wx_detail = 0; wx_edit_n = 0; weather_draw(); return; }
 	if (wx_page == WXP_NOAA) {
-		if (k == K_OK) { radio_select(0, WX_FIRST + wx_i); screen = S_HOME; home_draw(); return 1; }
+		if (k == K_OK) { radio_select(0, WX_FIRST + wx_i); ui_open_home(); return; }
 		if (k == K_UP || k == K_DOWN) { wx_i = (uint8_t)((wx_i + (k == K_DOWN ? 1 : 6)) % 7); radio_select(0, WX_FIRST + wx_i); wx_noaa_draw(0); }
 	} else if (wx_page == WXP_ALERTS) {
-		if (wx_detail) return 0;
+		if (wx_detail) return;
 		if (k == K_OK && wx_hist_n) { wx_detail = 1; wx_alerts_draw(1); }
 		else if ((k == K_UP || k == K_DOWN) && wx_hist_n) { int n = wx_hist_n < 5 ? wx_hist_n : 5; wx_i = (uint8_t)((wx_i + (k == K_DOWN ? 1 : n - 1)) % n); wx_alerts_draw(0); }
 	} else if (wx_page == WXP_APRS) {
 		int16_t ix[NSTATIONS]; int n = wx_aprs_list(ix);
-		if (k == K_OK && n) { aprs_show_card(ix[wx_i]); return 1; }
+		if (k == K_OK && n) { aprs_show_card(ix[wx_i]); return; }
 		if ((k == K_UP || k == K_DOWN) && n) { wx_i = (uint8_t)((wx_i + (k == K_DOWN ? 1 : n - 1)) % n); wx_aprs_draw(0); }
 	} else {
 		if (k == K_UP || k == K_DOWN) { wx_i = (uint8_t)((wx_i + (k == K_DOWN ? 1 : WX_CODES - 1)) % WX_CODES); wx_edit_n = 0; }
 		else if (k >= K_0 && k <= K_9 && wx_edit_n < 6) {
 			wx_edit[wx_edit_n++] = (char)('0' + (k - K_0));
-			if (wx_edit_n == 6) { uint32_t v = 0; for (int i = 0; i < 6; i++) v = v * 10 + (uint32_t)(wx_edit[i] - '0'); wx_set_code(wx_i, v); wx_edit_n = 0; toast("Code kept"); }
+			if (wx_edit_n == 6) { uint32_t v = 0; for (int i = 0; i < 6; i++) v = v * 10 + (uint32_t)(wx_edit[i] - '0'); wx_set_code(wx_i, v); wx_edit_n = 0; ui_toast("Code kept"); }
 		}
 		else if (k == K_STAR) { if (wx_edit_n) wx_edit_n--; }
 		else if (k == K_HASH) { wx_set_code(wx_i, 0); wx_edit_n = 0; }
-		else return 0;
+		else return;
 		wx_area_draw(0);
 	}
-	return 0;
 }
-static int weather_back(void)		// Back: out of an alert's page, or out of a code being typed (1)
+int weather_back(void)		// Back: out of an alert's page, or out of a code being typed (1)
 {
 	if (wx_page == WXP_ALERTS && wx_detail) { wx_detail = 0; weather_draw(); return 1; }
 	if (wx_page == WXP_AREA && wx_edit_n) { wx_edit_n = 0; wx_area_draw(0); return 1; }
 	return 0;
 }
 // every tick: a SAME header that came in; the levels; the pages that change by themselves
-static void wx_same_tick(uint32_t ms)
+void weather_tick(uint32_t ms)
 {
 	same_msg_t m;
 	if (wx_cur_age < 0xFFFFFFFFu - ms) wx_cur_age += ms;
@@ -293,10 +315,10 @@ static void wx_same_tick(uint32_t ms)
 		for (int i = WX_HIST - 1; i > 0; i--) { wx_hist[i] = wx_hist[i - 1]; wx_hist_mine[i] = wx_hist_mine[i - 1]; }
 		wx_hist[0] = m; wx_hist_mine[0] = (uint8_t)yours; if (wx_hist_n < WX_HIST) wx_hist_n++;
 		if (!yours) radio_wx_quiet(120000);	// not for you: the 1050 Hz tone after it doesn't sound either
-		else if (same_event_level(m.ev) > 0) { wx_cur_age = 0; if (radio_wx_alert()) wxalert_draw(); else radio_wx_alert_start(rf.hz); }
-		if (screen == S_APP && app_id == A_WEATHER && wx_page == WXP_ALERTS && !wx_detail) wx_alerts_draw(0);
+		else if (same_event_level(m.ev) > 0) { wx_cur_age = 0; if (radio_wx_alert()) weather_alert_draw(); else radio_wx_alert_start(rf.hz); }
+		if (ui_is_app(A_WEATHER) && wx_page == WXP_ALERTS && !wx_detail) wx_alerts_draw(0);
 	}
-	if (!(screen == S_APP && app_id == A_WEATHER)) return;
+	if (!(ui_is_app(A_WEATHER))) return;
 	static uint32_t t, tp; static uint16_t sig;
 	if ((t += ms) < 500) return;
 	t = 0;
@@ -309,3 +331,41 @@ static void wx_same_tick(uint32_t ms)
 		if (s != sig) { sig = s; wx_aprs_draw(0); }
 	}
 }
+
+// ---- the weather alert: a full screen, a chime every 3 s, any key ends it ----
+static uint32_t wxa_chime;
+void weather_alert_draw(void)
+{
+	const same_msg_t *m = wx_alert_msg();	// what its SAME header said, when one came
+	if (m) {
+		color_t c = wx_level_col(same_event_level(m->ev)); if (c == C_DIM) c = C_ORANGE;
+		gfx_clear(C_BG);
+		gfx_round(CARD_X, 40, CARD_W, 222, 18, c, C_BG);
+		gfx_icon(SAFE_W / 2 - 15, 50, icons[IC_WEATHER], ICON_SIZE, C_WHITE, c);
+		wx_alert_body(m, wx_hist_mine[0], 92, C_WHITE, c);
+		char t[48], *p = put_s(t, "NOAA "); p = put_freq(p, radio_wx_alert_hz(), 3);
+		gfx_text_c(&f_tiny, SAFE_W / 2, 242, t, C_WHITE, c);
+		gfx_text_c(&f_tiny, SAFE_W / 2, 270, "Listening now. Any key: back", C_DIM, C_BG);
+		return;
+	}
+	gfx_clear(C_BG);
+	gfx_round(CARD_X, 40, CARD_W, 210, 18, C_ORANGE, C_BG);
+	gfx_icon(SAFE_W / 2 - 15, 56, icons[IC_WEATHER], ICON_SIZE, C_WHITE, C_ORANGE);
+	gfx_text_c(&f_big, SAFE_W / 2, 100, "WEATHER", C_WHITE, C_ORANGE);
+	gfx_text_c(&f_big, SAFE_W / 2, 134, "ALERT", C_WHITE, C_ORANGE);
+	char t[80], *p = put_s(t, "NOAA "); p = put_freq(p, radio_wx_alert_hz(), 3);
+	gfx_text_c(&f_small, SAFE_W / 2, 178, t, C_WHITE, C_ORANGE);
+	gfx_text_c(&f_small, SAFE_W / 2, 204, "1050 Hz alert tone heard", C_WHITE, C_ORANGE);
+	gfx_text_c(&f_tiny, SAFE_W / 2, 270, "Listening now. Any key: back", C_DIM, C_BG);
+}
+void weather_alert_tick(uint32_t ms)
+{
+	static int was;
+	int on = radio_wx_alert();
+	if (on && !was) { backlight(1); ui_show_weather_alert(); wxa_chime = 3000; }
+	was = on;
+	if (on && (wxa_chime += ms) >= 3000) { wxa_chime = 0; beep_tone(1050, 300); beep_tone(0, 100); beep_tone(1050, 300); beep_done(); }
+}
+
+
+void weather_alert_dismiss(void) { radio_wx_alert_dismiss(); ui_open_home(); }

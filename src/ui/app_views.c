@@ -10,6 +10,7 @@
 #include "receiver_tools.h"
 #include "ssdv_app.h"
 #include "sweep_tools.h"
+#include "weather_view.h"
 
 static void fm_draw(void) { fm_draw_part(1); }
 static void radio_check_draw(void) { radiochk_draw(1); }
@@ -36,6 +37,8 @@ static const ui_app_view_t views[A_NONE] = {
 	[A_SCOPE] = { scope_app_draw, scope_app_key },
 	[A_SIGNALS] = { signals_full_draw, signals_key },
 	[A_SSDV] = { ssdv_open, ssdv_key },
+	[A_WEATHER] = { weather_draw, weather_key },
+	[A_WXALERT] = { weather_alert_draw, 0 },
 };
 
 int ui_app_draw(ui_app_t app, ui_list_t *list)

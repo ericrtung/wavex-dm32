@@ -3,6 +3,7 @@
 // The APRS app (aprs_ui.inc): Copyright (C) 2026 Manuel - EA7JRS
 #include "mini.h"
 #include "ui.h"
+#include "weather_view.h"
 #include "app_views.h"
 #include "aprs_app.h"
 #include "monitors.h"
@@ -411,7 +412,6 @@ static void scan_draw_part(int full)
 	gfx_text(&f_small, 16, 222, t, radio_scanning() ? (rv.rx ? C_GREEN : C_ORANGE) : C_DIM, C_CARD);
 }
 
-#include "legacy/weather.inc"	// the Weather app and SAME
 
 // The mode button (SK1, the first below PTT): Channel -> VFO FM -> SSB -> P25 -> DMR -> NXDN -> NXDN96 -> YSF -> M17 ->
 // D-STAR -> dPMR -> Channel (1.1.3: the whole 1.1.1 cycle again; 1.1.2 had cut it to four modes).
@@ -907,7 +907,6 @@ static void app_draw(void)
 	case A_CHANNELS: channels_draw(); return;
 	case A_ZONES: zones_draw(); return;
 	case A_SCAN: scan_draw_part(1); return;
-	case A_WEATHER: weather_draw(); return;
 	case A_TEXT: text_draw(1); return;
 	case A_CALL: call_open(); return;
 	case A_DUAL: dual_draw(); return;
@@ -919,7 +918,6 @@ static void app_draw(void)
 	case A_CHEDIT: ched_draw(); return;
 	case A_FIND: find_draw(); return;
 	case A_TRACKAPP: trackapp_draw(); return;
-	case A_WXALERT: wxalert_draw(); return;
 	case A_NUMENT: nument_draw(); return;
 	default: return;
 	}
@@ -1001,7 +999,7 @@ static void app_key(int k)
 		return;
 	}
 	if (app_id == A_CALL) { call_key(k); return; }
-	if (app_id == A_WXALERT) { radio_wx_alert_dismiss(); screen = S_HOME; home_draw(); return; }
+	if (app_id == A_WXALERT) { weather_alert_dismiss(); return; }
 	if (app_id == A_CHEDIT) { ched_key(k); return; }
 	if (app_id == A_ZONES && zr_on) {		// 1.3: typing a zone's new name
 		int n = (int)strlen(zr_buf);
@@ -1233,7 +1231,6 @@ static void app_key(int k)
 		else if (k == K_UP || k == K_DOWN) radio_step(k == K_UP ? 1 : -1);
 		scan_draw_part(0);
 		break;
-	case A_WEATHER: if (weather_key(k)) return; break;
 	case A_TEXT: text_key(k); return;
 	case A_REPEAT:
 		if (k == K_OK && active_list.count) { radio_select(ZONE_RPT, active_list.selected); screen = S_HOME; home_draw(); return; }
@@ -1302,6 +1299,7 @@ void ui_open_apps(void) { screen = S_APPS; apps_draw(); }
 void ui_open_settings(void) { screen = S_SETTINGS; settings_draw(); }
 void ui_open_settings_root(void) { settings_reset_view(); ui_open_settings(); }
 void ui_request_channel_tg(uint32_t first_digit) { ne_seed = first_digit; nument_want = 5; }
+void ui_show_weather_alert(void) { screen = S_APP; app_id = A_WXALERT; weather_alert_draw(); }
 void ui_open_about(void) { screen = S_ABOUT; about_draw(); }
 
 void ui_refresh(void) { if (screen == S_HOME) home_draw(); else ui_redraw(); }
@@ -1640,7 +1638,7 @@ void ui_tick_input_and_inbox(uint32_t ms)
 	{ static uint32_t up_ms, ib_seq; up_ms += ms; inbox_clock(rv.hour, rv.minute, up_ms / 60000u); dmr_clock_min = (uint16_t)(rv.hour * 60 + rv.minute);	// EA7JRS: the inbox's clock; a new message shows
 	  if (inbox_seq != ib_seq) { ib_seq = inbox_seq; if (screen == S_APPS) apps_draw(); else if (screen == S_APP && (app_id == A_INBOX || app_id == A_MSGS) && inbox_seq != inbox_drawn_seq) app_draw(); } }	// (not again for what it showed when opened)
 	keys11_tick(ms); star_tick(ms); gw_tick(ms); contacts_tick(ms); ssdv_tick(); mt_ms += ms; del_ms += ms; tr_clear_ms += ms; if (skip_ms < 999999) skip_ms += ms;
-	wx_same_tick(ms); wxalert_tick(ms); sleep11_tick(ms); pass_alarm_tick(ms);
+	weather_tick(ms); weather_alert_tick(ms); sleep11_tick(ms); pass_alarm_tick(ms);
 }
 
 void ui_tick_activity(uint32_t ms)

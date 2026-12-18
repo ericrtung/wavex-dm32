@@ -220,41 +220,6 @@ static void find_key(int k)
 }
 static int find_back(void) { int n = (int)strlen(fd_q); if (!n) return 0; fd_q[n - 1] = 0; mt_tap = -1; find_run(); active_list.selected = active_list.top = 0; find_draw(); return 1; }
 
-// ---- the weather alert: a full screen, a chime every 3 s, any key ends it ----
-static uint32_t wxa_chime;
-static void wxalert_draw(void)
-{
-	const same_msg_t *m = wx_alert_msg();	// what its SAME header said (weather.inc), when one came
-	if (m) {
-		color_t c = wx_level_col(same_event_level(m->ev)); if (c == C_DIM) c = C_ORANGE;
-		gfx_clear(C_BG);
-		gfx_round(CARD_X, 40, CARD_W, 222, 18, c, C_BG);
-		gfx_icon(SAFE_W / 2 - 15, 50, icons[IC_WEATHER], ICON_SIZE, C_WHITE, c);
-		wx_alert_body(m, wx_hist_mine[0], 92, C_WHITE, c);
-		char t[48], *p = put_s(t, "NOAA "); p = put_freq(p, radio_wx_alert_hz(), 3);
-		gfx_text_c(&f_tiny, SAFE_W / 2, 242, t, C_WHITE, c);
-		gfx_text_c(&f_tiny, SAFE_W / 2, 270, "Listening now. Any key: back", C_DIM, C_BG);
-		return;
-	}
-	gfx_clear(C_BG);
-	gfx_round(CARD_X, 40, CARD_W, 210, 18, C_ORANGE, C_BG);
-	gfx_icon(SAFE_W / 2 - 15, 56, icons[IC_WEATHER], ICON_SIZE, C_WHITE, C_ORANGE);
-	gfx_text_c(&f_big, SAFE_W / 2, 100, "WEATHER", C_WHITE, C_ORANGE);
-	gfx_text_c(&f_big, SAFE_W / 2, 134, "ALERT", C_WHITE, C_ORANGE);
-	char t[80], *p = put_s(t, "NOAA "); p = put_freq(p, radio_wx_alert_hz(), 3);
-	gfx_text_c(&f_small, SAFE_W / 2, 178, t, C_WHITE, C_ORANGE);
-	gfx_text_c(&f_small, SAFE_W / 2, 204, "1050 Hz alert tone heard", C_WHITE, C_ORANGE);
-	gfx_text_c(&f_tiny, SAFE_W / 2, 270, "Listening now. Any key: back", C_DIM, C_BG);
-}
-static void wxalert_tick(uint32_t ms)
-{
-	static int was;
-	int on = radio_wx_alert();
-	if (on && !was) { backlight(1); screen = S_APP; app_id = A_WXALERT; wxalert_draw(); wxa_chime = 3000; }
-	was = on;
-	if (on && (wxa_chime += ms) >= 3000) { wxa_chime = 0; beep_tone(1050, 300); beep_tone(0, 100); beep_tone(1050, 300); beep_done(); }
-}
-
 // ---- the sleep timer: the radio turns itself off after the time set (main.c asks ui_sleep_due) ----
 static uint32_t sleep_ms, sleep_left_ms;
 void sleep11_set(int v) { static const uint32_t m[] = { 0, 15, 30, 60, 120 }; sleep_left_ms = m[v % 5] * 60000u; sleep_ms = 0; }
