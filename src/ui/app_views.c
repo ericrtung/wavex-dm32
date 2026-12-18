@@ -9,6 +9,7 @@
 #include "navigation.h"
 #include "receiver_tools.h"
 #include "ssdv_app.h"
+#include "sweep_tools.h"
 
 static void fm_draw(void) { fm_draw_part(1); }
 static void radio_check_draw(void) { radiochk_draw(1); }
@@ -29,8 +30,10 @@ static const ui_app_view_t views[A_NONE] = {
 	[A_FM] = { fm_draw, fm_key },
 	[A_GAME] = { games_draw, games_key },
 	[A_GPS] = { gps_draw, gps_key },
+	[A_HUNT] = { hunt_draw, hunt_key },
 	[A_P25] = { p25_monitor_draw, p25_key },
 	[A_RADIOCHK] = { radio_check_draw, radiochk_key },
+	[A_SCOPE] = { scope_app_draw, scope_app_key },
 	[A_SIGNALS] = { signals_full_draw, signals_key },
 	[A_SSDV] = { ssdv_open, ssdv_key },
 };

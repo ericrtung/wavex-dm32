@@ -3,7 +3,7 @@
 // weather alert screen, the sleep timer, the satellite pass alarm, and Tools > GPS track.
 // Included by the UI shell before app dispatch.
 
-static int light_home; static void home_live(void); static void ched_draw(void);
+static int light_home; static void ched_draw(void);
 
 // ---- key actions (Settings > Keys): what SK1, and SK1 / SK2 / P1 / P2 held, do ----
 static void key_action(int a)

@@ -13,6 +13,7 @@
 #include "diagnostics.h"
 #include "fm.h"
 #include "ssdv_app.h"
+#include "sweep_tools.h"
 #include "format.h"
 #include "list.h"
 #include "navigation.h"
@@ -95,7 +96,6 @@ static ui_home_entry_t home_entry;
 static ui_toast_t active_toast;
 static int theme_redraw;
 static void ui_key2(int k);
-static void detect_start(void);
 
 
 static uint32_t skip_ms = 999999;	// 1.3: since * locked a channel out of the scan (* again within 3 s: for good)
@@ -173,129 +173,6 @@ void app_title(const char *t)
 	if (gfx_text_w(&f_big, t) <= SAFE_W - 8) gfx_text_c(&f_big, SAFE_W / 2, 19, t, C_TEXT, C_BG);
 	else if (gfx_text_w(&f_med, t) <= SAFE_W - 8) gfx_text_c(&f_med, SAFE_W / 2, 22, t, C_TEXT, C_BG);	// 1.6: a title too wide for the big size (it was cut at both edges)
 	else { char c[64]; strncpy(c, t, 60); c[60] = 0; fit_dots(&f_med, c, SAFE_W - 8); gfx_text_c(&f_med, SAFE_W / 2, 22, c, C_TEXT, C_BG); }	// 1.7: and too wide for that (a zone's 16 letters): cut with ".."
-}
-
-// ---- hunt: find a nearby transmitter (a sweep of VHF and UHF, then a fine one round the strongest), or fox-hunt
-// on the current frequency (the signal big, with its peak) ----
-static int hunt_mode;			// 0 find, 1 fox
-static int hunt_win, hunt_fine, hunt_seen;
-static uint32_t hunt_best_hz, hunt_found_hz;
-static int16_t hunt_best, hunt_found = -200, fox_peak = -200;
-#define HUNT_STEP 100000u		// coarse: 41 points 100 kHz apart = 4.1 MHz a window, the whole of 136-174 + 400-480 in about 12 s
-#define HUNT_WIN (41u * HUNT_STEP)
-#define HUNT_VHF ((38000000u + HUNT_WIN - 1) / HUNT_WIN)	// windows over 136-174
-#define HUNT_WINS (HUNT_VHF + (80000000u + HUNT_WIN - 1) / HUNT_WIN)	// and 400-480 MHz
-static uint32_t hunt_center(int w)
-{
-	if (w < (int)HUNT_VHF) return 136000000u + HUNT_WIN / 2 + (uint32_t)w * HUNT_WIN;
-	return 400000000u + HUNT_WIN / 2 + (uint32_t)(w - (int)HUNT_VHF) * HUNT_WIN;
-}
-static void hunt_start(void) { hunt_win = 0; hunt_fine = 0; hunt_best = -200; scope_start(hunt_center(0), HUNT_STEP); hunt_seen = scope_pass(); }
-// 1.5 (Discord, Eric): what the fine sweeps found, the strongest first: up to six frequencies with the strongest reading
-// of each (one within 15 kHz of another is the same signal); 1-6 listens there, * clears the list
-static struct { uint32_t hz; int16_t dbm; } hunt_list[6];
-static int hunt_n;
-static void hunt_note(uint32_t hz, int dbm)
-{
-	int i = 0;
-	while (i < hunt_n && (hz > hunt_list[i].hz ? hz - hunt_list[i].hz : hunt_list[i].hz - hz) > 15000u) i++;
-	if (i < hunt_n) { if (dbm > hunt_list[i].dbm) { hunt_list[i].dbm = (int16_t)dbm; hunt_list[i].hz = hz; } }
-	else if (hunt_n < 6) { hunt_list[hunt_n].hz = hz; hunt_list[hunt_n].dbm = (int16_t)dbm; hunt_n++; }
-	else if (dbm > hunt_list[5].dbm) { hunt_list[5].hz = hz; hunt_list[5].dbm = (int16_t)dbm; }
-	for (int a = 1; a < hunt_n; a++)
-		for (int b = a; b > 0 && hunt_list[b].dbm > hunt_list[b - 1].dbm; b--) { __typeof__(hunt_list[0]) t = hunt_list[b]; hunt_list[b] = hunt_list[b - 1]; hunt_list[b - 1] = t; }
-}
-static void hunt_draw(int full)
-{
-	char t[80], *p;
-	if (full) {
-		app_title("Hunt");
-		gfx_text_c(&f_tiny, SAFE_W / 2, 278, hunt_mode ? "#: find mode   *: reset peak" : "OK 1-6: listen   *: clear   #: fox hunt", C_DIM, C_BG);	// 1.7: two lines, "att" written out
-		gfx_text_c(&f_tiny, SAFE_W / 2, 293, "0: attenuator (for close by)", C_DIM, C_BG);
-	}
-	// 1.5: the card once; what changes is painted in place, each pixel once (it was cleared each time: issue #74)
-	if (full) gfx_round(CARD_X, 52, CARD_W, 210, 14, C_CARD, C_BG);
-	if (hunt_mode) {			// fox: the signal on this frequency (redrawn in place 5 times a second)
-		int d = rf.dbm;
-		if (d > fox_peak) fox_peak = (int16_t)d;
-		p = put_freq(t, rv.hz, 4); put_s(p, rf_atten_on() ? " MHz  ATT" : " MHz");	// 1.5: the attenuator (0)
-		if (full) gfx_text_c(&f_small, SAFE_W / 2, 60, t, C_DIM, C_CARD);
-		p = put_s(t, d < 0 ? "-" : ""); put_u(p, (uint32_t)(d < 0 ? -d : d), 1, ' ');
-		int nw = gfx_text_w(&f_freq, t), uw = gfx_text_w(&f_small, " dBm"), x0 = SAFE_W / 2 - (nw + uw) / 2;
-		{ gfx_item_t it[2] = { { &f_freq, (int16_t)x0, 90, d > -80 ? C_GREEN : d > -105 ? C_ORANGE : C_TEXT, t }, { &f_small, (int16_t)(x0 + nw), 108, C_DIM, " dBm" } };
-		  gfx_text_panel(14, 88, 192, 46, C_CARD, it, 2); }
-		int w = (d + 130) * 190 / 90; if (w < 0) w = 0; if (w > 190) w = 190;
-		int pw = (fox_peak + 130) * 190 / 90; if (pw < 0) pw = 0; if (pw > 190) pw = 190;
-		{	// the bar and the peak mark, a row at a time
-			color_t row[192], bc = d > -80 ? C_GREEN : d > -105 ? C_ORANGE : C_TEAL;
-			for (int y = 154; y < 188; y++) {
-				for (int x = 0; x < 192; x++) {
-					int bx = x - 1;		// (the bar from x 15, the row from x 14)
-					color_t c = C_CARD;
-					if (y >= 160 && y < 182 && bx >= 0 && bx < 190) c = bx < w ? bc : C_GROUP;
-					if (pw > 0 && y >= 156 && y < 186 && bx >= pw - 2 && bx < pw + 1) c = C_RED;
-					row[x] = c;
-				}
-				gfx_row(14, y, row, 192);
-			}
-		}
-		p = put_s(t, "Peak "); p = put_s(p, fox_peak < 0 ? "-" : ""); p = put_u(p, (uint32_t)(fox_peak < 0 ? -fox_peak : fox_peak), 1, ' '); put_s(p, " dBm");
-		gfx_text_box(&f_small, 14, 198, 192, 22, SAFE_W / 2 - gfx_text_w(&f_small, t) / 2 - 14, 2, t, C_TEXT, C_CARD);
-		return;
-	}
-	{ const char *h = hunt_fine ? (rf_atten_on() ? "FINE SWEEP  ATT" : "FINE SWEEP") : (rf_atten_on() ? "SWEEPING VHF + UHF  ATT" : "SWEEPING VHF + UHF"); gfx_text_box(&f_tiny, 14, 56, 192, 16, 0, 2, h, C_DIM, C_CARD); }
-	int done = hunt_fine ? (int)HUNT_WINS : hunt_win, dw = done * 190 / (int)HUNT_WINS;
-	if (dw > 0) gfx_fill(15, 76, dw, 6, C_CYAN);
-	if (dw < 190) gfx_fill(15 + dw, 76, 190 - dw, 6, C_GROUP);
-	char t2[80]; gfx_item_t it[2]; int n = 1;
-	if (hunt_found > -200) {
-		p = put_freq(t, hunt_found_hz, 4); put_s(p, " MHz");
-		it[0] = (gfx_item_t){ &f_med, (int16_t)(SAFE_W / 2 - gfx_text_w(&f_med, t) / 2), 110, C_TEXT, t };
-		p = put_s(t2, hunt_found < 0 ? "-" : ""); p = put_u(p, (uint32_t)(hunt_found < 0 ? -hunt_found : hunt_found), 1, ' '); put_s(p, " dBm, strongest heard");
-		it[1] = (gfx_item_t){ &f_small, (int16_t)(SAFE_W / 2 - gfx_text_w(&f_small, t2) / 2), 146, hunt_found > -90 ? C_GREEN : C_DIM, t2 }; n = 2;
-	} else if (hunt_best > -100) {		// something well over the noise already
-		p = put_s(t, "Strongest so far "); put_freq(p, hunt_best_hz, 3);
-		it[0] = (gfx_item_t){ &f_small, (int16_t)(SAFE_W / 2 - gfx_text_w(&f_small, t) / 2), 120, C_ORANGE, t };
-	} else it[0] = (gfx_item_t){ &f_small, (int16_t)(SAFE_W / 2 - gfx_text_w(&f_small, "Waiting for a nearby radio") / 2), 120, C_DIM, "Waiting for a nearby radio" };
-	gfx_text_panel(10, 100, 200, 70, C_CARD, it, n);
-	if (hunt_n) {				// 1.5: the list, each box painted once (it covers the two lines below)
-		gfx_text_box(&f_tiny, 14, 182, 192, 16, 0, 0, "Found, strongest first", C_DIM, C_CARD);
-		for (int i = 0; i < 6; i++) {		// the key's digit dim, then the frequency and the reading
-			char n[2] = { (char)('1' + i), 0 }, c[32], *q = c;
-			int x = 14 + (i & 1) * 96, y = 198 + (i >> 1) * 16, d = i < hunt_n ? hunt_list[i].dbm : 0;
-			q = put_freq(q, i < hunt_n ? hunt_list[i].hz : 0, 3); *q++ = ' ';
-			q = put_s(q, d < 0 ? "-" : ""); put_u(q, (uint32_t)(d < 0 ? -d : d), 1, ' ');
-			gfx_item_t it[2] = { { &f_tiny, (int16_t)x, (int16_t)y, C_DIM, n }, { &f_tiny, (int16_t)(x + 11), (int16_t)y, C_TEXT, c } };
-			gfx_text_panel(x, y, 96, 16, C_CARD, it, i < hunt_n ? 2 : 0);
-		}
-	} else if (full) {
-		gfx_text_c(&f_tiny, SAFE_W / 2, 190, "Key up a radio close by: it shows", C_DIM, C_CARD);
-		gfx_text_c(&f_tiny, SAFE_W / 2, 206, "here as the strongest signal", C_DIM, C_CARD);
-	}
-}
-static void hunt_tick(void)		// a sweep finished: the next window, then the fine sweep round the best
-{
-	if (scope_pass() == hunt_seen) return;
-	hunt_seen = scope_pass();
-	int best = 0, sum = 0;
-	for (int i = 0; i < SCOPE_N; i++) { sum += scope_dbm[i]; if (scope_dbm[i] > scope_dbm[best]) best = i; }
-	int avg = sum / SCOPE_N, peak = scope_dbm[best];
-	uint32_t hz = scope_center() + (uint32_t)((best - SCOPE_N / 2) * (int)scope_step());
-	if (hunt_fine) {			// the fine sweep's peak is the answer; then round again
-		hunt_found = (int16_t)peak; hunt_found_hz = hz;
-		if (peak > -105) hunt_note(hz, peak);	// 1.5: the list (a reading in the noise is not one)
-		hunt_start();
-	} else {
-		// the strongest reading of the whole sweep wins: a radio close by overloads the front end, so it also shows
-		// (weaker) all over the band, and the first window that "stands out" was often the wrong one
-		(void)avg;
-		if (peak > hunt_best) { hunt_best = (int16_t)peak; hunt_best_hz = hz; }
-		if (++hunt_win < (int)HUNT_WINS) scope_start(hunt_center(hunt_win), HUNT_STEP);
-		else if (hunt_best > -120) { hunt_fine = 1; scope_start(hunt_best_hz, 5000); }	// +-100 kHz round it
-		else hunt_start();		// nothing above the noise: round again
-		hunt_seen = scope_pass();
-	}
-	if (screen == S_APP && app_id == A_HUNT) hunt_draw(0);
 }
 
 #include "boot.h"
@@ -533,8 +410,6 @@ static void scan_draw_part(int full)
 	p = put_s(t, radio_scanning() ? (rv.rx ? "Stopped on a signal" : "Scanning...") : "Not scanning");
 	gfx_text(&f_small, 16, 222, t, radio_scanning() ? (rv.rx ? C_GREEN : C_ORANGE) : C_DIM, C_CARD);
 }
-
-#include "legacy/scope.inc"	// the band scope
 
 #include "legacy/weather.inc"	// the Weather app and SAME
 
@@ -1032,11 +907,9 @@ static void app_draw(void)
 	case A_CHANNELS: channels_draw(); return;
 	case A_ZONES: zones_draw(); return;
 	case A_SCAN: scan_draw_part(1); return;
-	case A_SCOPE: scope_draw_part(1); return;
 	case A_WEATHER: weather_draw(); return;
 	case A_TEXT: text_draw(1); return;
 	case A_CALL: call_open(); return;
-	case A_HUNT: hunt_draw(1); return;
 	case A_DUAL: dual_draw(); return;
 	case A_REPEAT: repeaters_draw(); return;
 	case A_RECENT: recent_draw(); return;
@@ -1063,8 +936,8 @@ void open_app(ui_app_t id)
 	if (id == A_CHANNELS) channels_open(radio_zone());
 	if (id == A_ZONES) { zmap_build(); zdel_z = -1; zones_list_set(zmap_pos(radio_zone())); }
 	ysf_wx_list = 0; if (id == A_WIRESX) wiresx_open();	// (EA7JRS: its rooms' list shares the scope's waterfall)
-	if (id == A_SCOPE) scope_open();
-	if (id == A_HUNT) { if (hunt_mode) fox_peak = -200; else hunt_start(); }
+	if (id == A_SCOPE) scope_app_open();
+	if (id == A_HUNT) hunt_open();
 	if (id == A_TEXT) { radio_text_listen(1); led_unread &= (uint8_t)~2; unread_txt = 0; }
 	if (id == A_CHATS) { if (!chat_keep) { chv = CHV_LIST; active_list.row = 0; chat_from_ct = 0; } chat_keep = 0; led_unread &= (uint8_t)~2; unread_txt = 0; }
 	if (id == A_RECENT || id == A_CALL) { led_unread &= (uint8_t)~8; missed_calls = 0; }	// 1.6: the missed calls seen
@@ -1088,11 +961,11 @@ void open_app(ui_app_t id)
 	app_draw();
 }
 
-static void scope_off_for_tx(void) { if (screen == S_APP && (app_id == A_SCOPE || (app_id == A_HUNT && !hunt_mode))) { scope_stop(); screen = S_HOME; home_draw(); } }
+static void scope_off_for_tx(void) { if (screen == S_APP && (app_id == A_SCOPE || (app_id == A_HUNT && hunt_is_sweeping()))) { scope_stop(); screen = S_HOME; home_draw(); } }
 
 
 static int light_home;		// the flashlight came from home (SK2): back there
-static void home_live(void);
+
 static void sk2_action(void)		// Settings > SK2 key
 {
 	switch (ui_setting(SET_SK2)->v) {
@@ -1112,8 +985,8 @@ static void app_leave(void)
 	if (app_id == A_APRS) aprs_restore();	// 1.1.3
 	if (app_id == A_PAGER) pager_restore();	// 1.2
 	if (app_id == A_SSDV) ssdv_leave();	// APRS+ (EA7JRS)
-	if (app_id == A_HUNT) rf_atten(0);		// 1.5: the attenuator is Hunt's alone (before scope_stop retunes)
-	if (app_id == A_SCOPE || app_id == A_HUNT) scope_stop();
+	if (app_id == A_HUNT) hunt_leave();
+	if (app_id == A_SCOPE) scope_stop();
 	if (app_id == A_TEXT) radio_text_listen(0);
 	screen = S_APPS; apps_draw();
 }
@@ -1360,24 +1233,8 @@ static void app_key(int k)
 		else if (k == K_UP || k == K_DOWN) radio_step(k == K_UP ? 1 : -1);
 		scan_draw_part(0);
 		break;
-	case A_SCOPE: if (scope_key(k)) return; break;
 	case A_WEATHER: if (weather_key(k)) return; break;
 	case A_TEXT: text_key(k); return;
-	case A_HUNT:
-		if (k == K_HASH) { hunt_mode = !hunt_mode; if (hunt_mode) { scope_stop(); fox_peak = -200; } else hunt_start(); hunt_draw(1); return; }
-		if (k == K_STAR && hunt_mode) { fox_peak = -200; hunt_draw(0); return; }
-		if (k == K_OK && !hunt_mode && hunt_found > -200) { vfo_clean(); scope_stop(); radio_vfo(hunt_found_hz); screen = S_HOME; home_draw(); detect_start(); return; }
-		if (k >= K_1 && k <= K_6 && !hunt_mode && k - K_1 < hunt_n) { vfo_clean(); scope_stop(); radio_vfo(hunt_list[k - K_1].hz); screen = S_HOME; home_draw(); detect_start(); return; }	// 1.5
-		if (k == K_STAR && !hunt_mode && hunt_n) { hunt_n = 0; hunt_draw(1); toast("List cleared"); return; }
-		if (k == K_0) {				// 1.5 (Discord, Eric): the attenuator, for a strong transmitter close by
-			rf_atten(!rf_atten_on());
-			if (hunt_mode) rf_quick_tune(rv.hz);	// (the sweep takes it at its next step)
-			fox_peak = -200;
-			toast(rf_atten_on() ? "Attenuator on: for close by" : "Attenuator off");
-			hunt_draw(1);
-			return;
-		}
-		return;
 	case A_REPEAT:
 		if (k == K_OK && active_list.count) { radio_select(ZONE_RPT, active_list.selected); screen = S_HOME; home_draw(); return; }
 		if (list_key(&active_list, k)) repeaters_draw_part(0);
@@ -1464,7 +1321,7 @@ void ui_redraw(void)
 }
 
 static void scope_off_for_tx(void);
-static void home_live(void);
+
 // PTT latch (Settings): one press starts, the next stops; only with a TX limit set, so it never talks for ever
 static int latch_on(void) { return ui_setting(SET_LATCH)->v && ui_setting(SET_TOT)->v; }
 void ui_ptt(int down)
@@ -1513,43 +1370,7 @@ static void plan_note(void)
 	strcpy(told, n);
 	toast(n);
 }
-static void home_live(void) { home_name(); home_freq(); home_pills(); home_meter(); home_info(); blocked_note(); plan_note(); }
-
-// ---- which mode a signal is (after Hunt finds it): each digital mode tried for 0.8 s while the signal is on, the
-// first whose frames are found is kept; none: FM ----
-static const uint8_t det_modes[] = { 1, 3, 2, 6, 7, 8, 4 };	// Settings' Mode values: DMR, P25, NXDN, YSF, M17, D-STAR, NXDN96
-static int det_i = -1; static uint32_t det_ms, det_proof0, det_bursts;
-// 1.4 (GitHub uv32 #115): frames that passed their own check (an NID, a CRC, the FEC), not syncs: two syncs in 0.8 s
-// were the test, and noise finds NXDN's short one that often, so Hunt landed on NXDN on an empty frequency
-static uint32_t det_proof(int m)
-{
-	switch (m) {
-	case 3: return p25.ldus;				// P25: LDUs whose NID decoded
-	case 2: case 4: return nxdn.ids + nxdn.voice;		// NXDN: a VCALL (CRC) and the voice of a proven call
-	case 6: return ysf.frames - ysf.bad;			// YSF: frames whose FICH passed its CRC
-	case 7: return m17.lsf_ok * 2 + m17.voice / 8;		// M17: the LSF (CRC) or a run of voice (0.8 s holds 40)
-	case 8: return dstar.headers * 2 + dstar.voice / 4;	// D-STAR: a header (FCS) or a run of voice (0.8 s holds 40)
-	default: return 0;
-	}
-}
-static void detect_try(void)
-{
-	ui_setting(SET_MODE)->v = det_modes[det_i]; settings_apply(SET_MODE);
-	det_ms = 0; det_proof0 = det_proof(det_modes[det_i]); det_bursts = dmr_stats.bursts;
-	if (screen == S_HOME) home_live();
-}
-static void detect_start(void) { det_i = 0; toast("Finding the mode..."); detect_try(); }
-static void detect_tick(uint32_t ms)
-{
-	if (det_i < 0) return;
-	uint32_t pr = det_proof(det_modes[det_i]);
-	if (pr < det_proof0) det_proof0 = pr;		// the decoder started over after the mode change: its counts from 0
-	if ((det_ms += ms) < 800) return;
-	int got = det_modes[det_i] == 1 ? dmr_stats.bursts - det_bursts >= 4 || dmr_call.active : pr - det_proof0 >= 2;
-	if (got) { char t[80], *p = put_s(t, "Found: "); put_s(p, v_mode[det_modes[det_i]]); toast(t); det_i = -1; return; }
-	if (++det_i < (int)sizeof det_modes) { detect_try(); return; }
-	det_i = -1; ui_setting(SET_MODE)->v = 0; settings_apply(SET_MODE); if (screen == S_HOME) home_live(); toast("No digital mode found: FM");
-}
+void home_live(void) { home_name(); home_freq(); home_pills(); home_meter(); home_info(); blocked_note(); plan_note(); }
 
 // 1.3: a frequency typed or jumped to, and the VFO entered from a channel, start clean: no offset, tone or code left
 // over from the last repeater or satellite. They stayed on before: a typed 462.5625 was sent 5 MHz up, and a leftover
@@ -1844,7 +1665,7 @@ void ui_tick_activity(uint32_t ms)
 
 void ui_tick_radio_feedback(uint32_t ms)
 {
-	if (rf_atten_on() && !(screen == S_APP && app_id == A_HUNT)) { rf_atten(0); radio_retune(); }	// 1.5: Hunt's attenuator, Hunt's alone
+	hunt_guard_attenuator();
 	if (radio_rpt_fail_take()) { beep_tone(660, 180); beep_tone(0, 60); beep_tone(330, 320); beep_done(); }	// the repeater didn't answer: two falling tones
 	{ static uint32_t ok_ms; if (radio_rpt_ok_take()) { beep_quick(1320, 60); ok_ms = 1; }	// it answered: one short high beep (in TX)
 	  else if (ok_ms && (ok_ms += ms) >= 400) { ok_ms = 0; voice_idle_check(); } }	// then the speaker off (dmr_poll doesn't while sending)
@@ -1871,7 +1692,7 @@ void ui_tick_radio_feedback(uint32_t ms)
 
 void ui_tick_idle(uint32_t ms)
 {
-	detect_tick(ms);
+	hunt_detection_tick(ms);
 	{	// Auto lock (Settings): the keys lock after this long without a key (PTT still works)
 		static const uint32_t al[] = { 0, 60000, 120000, 300000, 600000 };
 		idle_key_ms += ms;
@@ -1992,9 +1813,8 @@ void ui_tick_live(uint32_t ms)
 		}
 		{ int pn = pocsag_new(); if (pn && !(screen == S_APP && app_id == A_PAGER)) led_unread |= 4; if (pn && screen == S_APP && app_id == A_PAGER && page_view < 0) { list_set(&active_list, npages, 0, pager_row); list_tall(&active_list); pager_draw(); } }
 		if (sstv_new() && screen == S_APP && app_id == A_SSTV) sstv_status();
-		if (screen == S_APP && app_id == A_SCOPE && scope_pass() != scope_seen) { scope_seen = scope_pass(); scope_sweep(); }
-		if (screen == S_APP && app_id == A_HUNT && !hunt_mode) hunt_tick();
-		{ static int fx; if (screen == S_APP && app_id == A_HUNT && hunt_mode && ++fx >= 2) { fx = 0; hunt_draw(0); } }
+		if (ui_is_app(A_SCOPE)) scope_app_refresh();
+		if (ui_is_app(A_HUNT)) hunt_refresh();
 	}
 }
 

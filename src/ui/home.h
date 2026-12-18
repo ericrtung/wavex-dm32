@@ -18,4 +18,5 @@ void home_side_b(void);
 void home_gps(void);
 void home_update_mic(int visible);
 void home_digital_refresh(int visible);
+void home_live(void);
 int side_b_now(void);

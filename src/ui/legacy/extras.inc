@@ -461,11 +461,8 @@ static void dtmf_key(int k)
 // ---- WIRES-X: search the node, connect to a room by its 5-digit ID, disconnect (YSF channel; the node answers) ----
 // EA7JRS (Copyright (C) 2026 Manuel - EA7JRS): and the node's rooms (P1: all, P2: the FCS ones, by a search for
 // "FCS"), 20 at a time, to pick one and connect; three digits and # link an FCS room by DTMF, as a Yaesu radio does
-// (A290: FCS00290), for YSFGateway. The list is read into the band scope's waterfall (scope.inc: never open at the
-// same time), so it costs no RAM
-static uint8_t wf[64][SCOPE_N] __attribute__((aligned(4)));	// (scope.inc's waterfall, shared)
-#define WXL ((ysf_wx_list_t *)(void *)wf)
-_Static_assert(sizeof(ysf_wx_list_t) <= sizeof wf, "the WIRES-X rooms' list fits in the scope's waterfall");
+// (A290: FCS00290), for YSFGateway. The rooms reuse the scope's waterfall memory.
+#define WXL (ui_wiresx_rooms())
 static uint32_t wx_room_in; static int wx_n; static uint32_t wx_seen, wxl_seen;
 static int wx_view, wx_kind, wx_start, wx_wait_ms;	// view 1: the rooms; kind 4 all, 5 FCS; the first asked
 static void wxl_row(int i, char *a, char *b)
