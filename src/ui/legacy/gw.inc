@@ -255,7 +255,7 @@ static void gw_choose_row(void)
 	case GR_CHAN: gw_link_chan(); return;
 	case GR_ROUTE: saved.x[28] = !saved.x[28]; settings_dirty(); gw_build(); list_set(&active_list, gw_nrows, 0, gw_row); break;
 	case GR_GWCALL: gw_txt_what = 0; gw_txt[0] = 0; if (saved.x[30]) { for (int i = 0; i < 8 && saved.x[30 + i]; i++) { gw_txt[i] = (char)saved.x[30 + i]; gw_txt[i + 1] = 0; } }
-		mt_tap = -1; gw_v = 3; break;
+		ui_name_multitap_reset(); gw_v = 3; break;
 	case GR_MODULE: { int m = saved.x[29] >= 'A' && saved.x[29] <= 'Z' ? saved.x[29] : 'B'; saved.x[29] = (uint8_t)(m >= 'E' ? 'A' : m + 1); settings_dirty(); break; }
 	case GR_TALK: saved.x[38] = saved.x[38] == 1 ? 0 : 1; settings_dirty(); break;
 	case GR_LINK: if (gw_list != 0) gw_pick = 0; refl_open(0); break;
@@ -281,7 +281,7 @@ static void gw_choose_row(void)
 	case GR_DMRPLINK: gw_num_what = 2; gw_num = 0; gw_num_n = 0; gw_v = 4; break;	// (EA7JRS)
 	case GR_DMRPREFIX: saved.x[39] = (uint8_t)((saved.x[39] & 0x0F) | (DMRP_PFX >= 9 ? 0 : DMRP_PFX + 1) << 4); settings_dirty(); break;
 	case GR_XLXLINK: gw_num_what = 3; gw_num = 0; gw_num_n = 0; gw_v = 4; break;
-	case GR_XLXMOD: gw_list = 2; gw_mod = gw_xlx_mod ? gw_xlx_mod : 'A'; gw_v = 2; mt_tap = -1; break;
+	case GR_XLXMOD: gw_list = 2; gw_mod = gw_xlx_mod ? gw_xlx_mod : 'A'; gw_v = 2; ui_name_multitap_reset(); break;
 	case GR_XLXSTATUS: gw_send(0, XLX_BASE + 1000u, "Asking the gateway..."); return;
 	case GR_XLXUNLINK: gw_send(0, XLX_BASE, "Unlinking XLX..."); gw_xlx_mod = 0; return;
 	case GR_DMRPARROT: gw_parrot = !gw_parrot; radio_call_target(gw_parrot ? 9990 : 0); toast(gw_parrot ? "PTT: talk to the parrot" : "Parrot off"); break;
@@ -293,15 +293,13 @@ static void gw_letter(int k)		// the module letter: 2-9 as on a phone (the same 
 	static const char *const nt[10] = { "", "", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ" };
 	int d = k - K_0;
 	if (d < 2) return;
-	int m = (int)strlen(nt[d]);
-	if (d == mt_tap && mt_ms < 1000) mt_i = (mt_i + 1) % m; else mt_i = 0;
-	gw_mod = nt[d][mt_i]; mt_tap = d; mt_ms = 0;
+	gw_mod = ui_name_entry_cycle(d, nt[d]);
 }
 static void gw_key(int k)
 {
 	if (gw_v == 1) {
 		int n = refl_count();
-		if (k == K_HASH && gw_list) { gw_txt_what = 1; gw_txt[0] = 0; mt_tap = -1; gw_v = 3; gw_draw(1); return; }
+		if (k == K_HASH && gw_list) { gw_txt_what = 1; gw_txt[0] = 0; ui_name_multitap_reset(); gw_v = 3; gw_draw(1); return; }
 		if ((k == K_P1 || k == K_P2) && gw_list) {	// M17: to the next / previous group (M17-, URF, VEX)
 			int g = m17_group(active_list.selected), want = (g + (k == K_P2 ? 1 : 2)) % 3, at = 0;
 			for (int t = 0; t < 3; t++, want = (want + (k == K_P2 ? 1 : 2)) % 3) { int i = 0; while (i < n && m17_group(i) != want) i++; if (i < n) { at = i; break; } }
@@ -315,7 +313,7 @@ static void gw_key(int k)
 			for (int i = 0; i < n; i++) { if (gw_list && m17_group(i) != m17_group(active_list.selected)) continue; const char *x = refl_desig(i); int m = 0; while (m < gw_jump && x[m] == j[m]) m++; if (m == gw_jump) { list_set(&active_list, n, i, dref_row); break; } }
 			gw_draw(1); return;
 		}
-		if (k == K_OK) { gw_pick = active_list.selected; gw_typed = 0; gw_v = 2; mt_tap = -1; gw_draw(1); return; }
+		if (k == K_OK) { gw_pick = active_list.selected; gw_typed = 0; gw_v = 2; ui_name_multitap_reset(); gw_draw(1); return; }
 		list_key(&active_list, k);
 		return;
 	}
@@ -350,10 +348,10 @@ static void gw_key(int k)
 	}
 	if (gw_v == 3) {
 		int n = (int)strlen(gw_txt), max = gw_txt_what ? 3 : 8;
-		if (k >= K_0 && k <= K_9) { multitap(gw_txt, max, k); gw_draw(1); return; }
-		if (k == K_HASH) { if (n) gw_txt[n - 1] = 0; mt_tap = -1; gw_draw(1); return; }
+		if (k >= K_0 && k <= K_9) { ui_name_multitap(gw_txt, max, k); gw_draw(1); return; }
+		if (k == K_HASH) { if (n) gw_txt[n - 1] = 0; ui_name_multitap_reset(); gw_draw(1); return; }
 		if (k != K_OK) return;
-		if (gw_txt_what) { if (!n) { toast("Type the reflector"); return; } gw_typed = 1; gw_v = 2; mt_tap = -1; gw_draw(1); return; }
+		if (gw_txt_what) { if (!n) { toast("Type the reflector"); return; } gw_typed = 1; gw_v = 2; ui_name_multitap_reset(); gw_draw(1); return; }
 		memset(&saved.x[30], 0, 8); for (int i = 0; i < 8 && gw_txt[i]; i++) saved.x[30 + i] = (uint8_t)gw_txt[i];
 		settings_dirty(); gw_v = 0; gw_draw(1); return;
 	}

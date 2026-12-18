@@ -8,6 +8,8 @@ char *put_freq(char *p, uint32_t hz, int decimals);
 char *put_fix(char *p, int32_t v, int decimals);
 const char *mode_name(int mode);
 char *put_tone(char *p, uint16_t tone);
+char *put_hex3(char *p, int value);
+uint32_t ui_parse_mhz(const char *digits);
 char *put_caller(char *p, uint32_t id, int with_where);
 char *put_tg(char *p, int kind, uint32_t tg);
 const char *tg_name(uint32_t id);

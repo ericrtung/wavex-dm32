@@ -9,6 +9,7 @@ typedef enum { A_P25, A_SCOPE, A_SCAN, A_CONTACTS, A_ZONES, A_CHANNELS, A_RECENT
        A_CHEDIT, A_FIND, A_VOR, A_FCOUNT, A_TRACKAPP, A_WXALERT, A_NUMENT, A_SSTV, A_DMRCHK, A_GW, A_SSDV, A_MSGS, A_INBOX, A_DV, A_CHATS, A_IMAGES, A_NONE } ui_app_t;	// A_GW: Reflectors (gw.inc, EA7JRS); A_SSDV: SSDV images (ssdv.inc, EA7JRS)
 
 void open_app(ui_app_t app);
+void ui_switch_app_view(ui_app_t app);
 void ui_open_home(void);
 void ui_open_apps(void);
 void ui_open_settings(void);

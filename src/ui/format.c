@@ -164,3 +164,20 @@ int wp_bearing(int32_t la, int32_t lo)		// degrees from north, 0-359 (great circ
 }
 
 const char *const taps[10] = { " 0", ".,?!-/1", "ABC2", "DEF3", "GHI4", "JKL5", "MNO6", "PQRS7", "TUV8", "WXYZ9" };
+
+uint32_t ui_parse_mhz(const char *b)	// "14652" -> 146.520 MHz; "*" is the decimal point; 3 digits of MHz otherwise
+{
+	uint32_t mhz = 0, frac = 0; int fd = 0, dot = -1, nd = 0;
+	for (int i = 0; b[i]; i++) if (b[i] == '.') dot = i;
+	for (int i = 0; b[i]; i++) {
+		if (b[i] == '.') continue;
+		int d = b[i] - '0';
+		int in_mhz = dot >= 0 ? i < dot : nd < 3;
+		if (in_mhz) mhz = mhz * 10 + (uint32_t)d; else if (fd < 6) { frac = frac * 10 + (uint32_t)d; fd++; }
+		nd++;
+	}
+	while (fd < 6) { frac *= 10; fd++; }
+	return mhz * 1000000u + frac;
+}
+
+char *put_hex3(char *p, int v) { static const char hx[] = "0123456789ABCDEF"; *p++ = hx[(v >> 8) & 15]; *p++ = hx[(v >> 4) & 15]; *p++ = hx[v & 15]; *p = 0; return p; }

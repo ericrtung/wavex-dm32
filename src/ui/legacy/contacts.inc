@@ -262,7 +262,7 @@ static int contacts_back(void)		// 1 when Back stayed in the app
 		return 1;
 	case CV_NAME: case CV_LNAME: {
 		char *s = ct_v == CV_LNAME ? ct_rxname : ct_name; int n = (int)strlen(s);
-		if (n) { s[n - 1] = 0; mt_tap = -1; contacts_draw(); return 1; }
+		if (n) { s[n - 1] = 0; ui_name_multitap_reset(); contacts_draw(); return 1; }
 		if (ct_v == CV_LNAME) ct_back_to(CV_LIST, 0); else ct_back_to(CV_PAGE, 1);
 		return 1; }
 	case CV_LIST: ct_back_to(CV_PAGE, ct_what - 1); return 1;
@@ -361,8 +361,8 @@ static void ct_edit_key(int k)
 	else if (k == K_UP || k == K_DOWN) { ct_edit_commit(); list_key(&active_list, k); list_row(&active_list, CF_TYPE); }	// (list_key redraws the two rows)
 	else if (ct_typing && k == K_OK) { ct_edit_commit(); list_row(&active_list, f); list_row(&active_list, CF_TYPE); }	// (7 digits turn Call to Private)
 	else if (k >= K_0 && k <= K_9 && (f == CF_NAME || f == CF_ID)) {
-		if (!ct_typing) { ct_typing = 1; ct_buf[0] = 0; mt_tap = -1; }
-		if (f == CF_NAME) multitap(ct_buf, CT_NAME, k);
+		if (!ct_typing) { ct_typing = 1; ct_buf[0] = 0; ui_name_multitap_reset(); }
+		if (f == CF_NAME) ui_name_multitap(ct_buf, CT_NAME, k);
 		else {				// DMR carries 24-bit IDs: a digit that would go past 16777215 is refused
 			uint32_t v = 0; for (int i = 0; ct_buf[i]; i++) v = v * 10 + (uint32_t)(ct_buf[i] - '0');
 			if (v * 10 + (uint32_t)(k - K_0) > CT_ID_MAX) { toast("DMR IDs go up to 16777215"); return; }
@@ -372,7 +372,7 @@ static void ct_edit_key(int k)
 	}
 	else if (k == K_OK || k == K_P1 || k == K_P2) {
 		if (f == CF_TYPE) { ct_c.priv = !ct_c.priv; list_row(&active_list, f); }
-		else if (k == K_OK) { ct_typing = 1; ct_buf[0] = 0; mt_tap = -1; list_row(&active_list, f); }
+		else if (k == K_OK) { ct_typing = 1; ct_buf[0] = 0; ui_name_multitap_reset(); list_row(&active_list, f); }
 	}
 	if (ct_v == CV_EDIT && was != ct_typing) list_hint(&active_list, ct_edit_keys());
 }
@@ -391,7 +391,7 @@ static void ct_value_open(int r)	// one of the radio's own settings: OK steps it
 		toast(radio_ysf_vw_default() ? "YSF goes out as VW (full rate)" : "YSF goes out as DN"); return;
 	}
 	if (r == CR_PKEY && !crypt_type()) { toast("Choose a privacy type first"); return; }
-	ct_what = r; ct_v = CV_VALUE; ct_val = 0; ct_digits = 0; mt_tap = -1; contacts_draw();	// typed fresh
+	ct_what = r; ct_v = CV_VALUE; ct_val = 0; ct_digits = 0; ui_name_multitap_reset(); contacts_draw();	// typed fresh
 }
 static void ct_value_key(int k)		// typing one of the radio's own settings
 {
@@ -399,12 +399,12 @@ static void ct_value_key(int k)		// typing one of the radio's own settings
 	if (ct_what == CR_P25NAC) {		// hex: 2 again within a second A B C, 3 again D E F
 		static const char *const hx[10] = { "0", "1", "2ABC", "3DEF", "4", "5", "6", "7", "8", "9" };
 		if (dig >= 0) {
-			if (dig == mt_tap && mt_ms < 1000 && ct_digits && hx[dig][1]) {
+			if (ui_name_entry_repeat(dig) && ct_digits && hx[dig][1]) {
 				int cur = (int)(ct_val & 15), j = 0, L = (int)strlen(hx[dig]);
 				while (j < L && (hx[dig][j] >= 'A' ? hx[dig][j] - 'A' + 10 : hx[dig][j] - '0') != cur) j++;
 				char c = hx[dig][(j + 1) % L]; ct_val = (ct_val & ~15u) | (uint32_t)(c >= 'A' ? c - 'A' + 10 : c - '0');
 			} else if (ct_digits < 3) { ct_val = ct_val << 4 | (uint32_t)dig; ct_digits++; }
-			mt_tap = dig; mt_ms = 0; contacts_draw(); return;
+			ui_name_entry_note(dig); contacts_draw(); return;
 		}
 	} else if (dig >= 0) {
 		if (ct_val * 10 + (uint32_t)dig <= cr_max[ct_what] && ct_digits < 8) { ct_val = ct_val * 10 + (uint32_t)dig; ct_digits++; }
@@ -435,7 +435,7 @@ static void ct_value_key(int k)		// typing one of the radio's own settings
 }
 static void ct_name_open(uint32_t n)	// a name for a number of a names page (the one it has, to change)
 {
-	ct_num = n; ct_name[0] = 0; mt_tap = -1;
+	ct_num = n; ct_name[0] = 0; ui_name_multitap_reset();
 	const char *nm = chans_tg_name(ct_kind[ct_tab], n);
 	if (nm) { strncpy(ct_name, nm, 12); ct_name[12] = 0; }
 	ct_v = CV_NAME; contacts_draw();
@@ -465,7 +465,7 @@ static void contacts_key(int k)
 		ct_name_open(ct_val); return;
 	case CV_NAME: case CV_LNAME: {		// a name typed
 		char *s = ct_v == CV_LNAME ? ct_rxname : ct_name;
-		if (dig >= 0) { multitap(s, ct_v == CV_LNAME ? 8 : 12, k); contacts_draw(); return; }
+		if (dig >= 0) { ui_name_multitap(s, ct_v == CV_LNAME ? 8 : 12, k); contacts_draw(); return; }
 		if (k != K_OK) return;
 		int n = (int)strlen(s); while (n && s[n - 1] == ' ') s[--n] = 0;	// (spaces at the end)
 		if (ct_v == CV_LNAME) { ct_save_rx(); ct_back_to(CV_LIST, 0); return; }
@@ -494,7 +494,7 @@ static void contacts_key(int k)
 		return; }
 	case CV_LIST:				// a receive list
 		if (k == K_HASH) { if (ct_rxn >= CH_RXG_N) { toast("12 talk groups at most"); return; } ct_v = CV_LNUM; ct_val = 0; ct_digits = 0; contacts_draw(); return; }
-		if (k == K_0) { ct_v = CV_LNAME; mt_tap = -1; contacts_draw(); return; }
+		if (k == K_0) { ct_v = CV_LNAME; ui_name_multitap_reset(); contacts_draw(); return; }
 		if (k == K_STAR && ct_rxn) {
 			if (!ct_del_twice("Press * again to take it out")) return;
 			for (int i = active_list.selected; i + 1 < ct_rxn; i++) ct_rx[i] = ct_rx[i + 1];

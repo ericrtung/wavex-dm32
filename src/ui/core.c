@@ -8,6 +8,7 @@
 #include "aprs_app.h"
 #include "monitors.h"
 #include "chrome.h"
+#include "channel_views.h"
 #include "morse.h"
 #include "clock.h"
 #include "draw.h"
@@ -17,6 +18,7 @@
 #include "sweep_tools.h"
 #include "support_tools.h"
 #include "name_entry.h"
+#include "number_entry.h"
 #include "format.h"
 #include "list.h"
 #include "navigation.h"
@@ -102,8 +104,6 @@ static void ui_key2(int k);
 
 
 static uint32_t skip_ms = 999999;	// 1.3: since * locked a channel out of the scan (* again within 3 s: for good)
-static uint32_t ne_seed;		// Quick settings: the first digit typed on the channel's Talk group row (PR #153)
-static int nument_want;		// 1.1: open the number entry (1 offset, 2 talk group) on the next tick
 static void toast(const char *s);
 // What the LED's All setting shows (led.h): bit 1 an emergency (yours, one received until a key, a weather alert), bit 2
 // something unread (an APRS message, a text, a page: until its app is opened)
@@ -117,7 +117,7 @@ void settings_apply(int i)
 	ui_preference_effect_t effect = ui_preferences_apply(i, 0);
 	switch (effect) {
 	case UI_PREF_EDIT_OFFSET: case UI_PREF_EDIT_TG: case UI_PREF_EDIT_TIMEZONE: case UI_PREF_EDIT_APRS:
-		nument_want = effect;
+		nument_request(effect);
 		break;
 	case UI_PREF_RETHEME: theme_redraw = 1; break;
 	case UI_PREF_CREATE_PIN: pin_begin(1); screen = S_PIN; pin_draw(); break;
@@ -300,96 +300,6 @@ void ui_key_raw(int k)
 // painted once (issue #74)
 static void app_leave(void);
 
-// ---- channels and zones ----
-static int ch_zone;
-static void ch_row(int i, char *a, char *b)
-{
-	const chan_t *c = zone_chan(ch_zone, i);
-	strncpy(a, c->name, 16); a[16] = 0;	// 1.7: the whole name (11 letters were shown, with nothing to say the rest was cut)
-	char *p = put_freq(b, c->rx, 3);
-	static const char *const dtag[9] = { "", " DMR", " NXDN", " P25", " NX96", " dPMR", " YSF", " M17", " DS" };	// EA7JRS: which mode (it showed " D"); 1.7: dPMR, NXDN96
-	// 1.7: the name first: a mode tag that would cut it is left out ("NXDN N..  441.200 NXDN"; the home screen shows the mode)
-	if (c->digital && gfx_text_w(&f_small, a) + gfx_text_w(&f_small, b) + gfx_text_w(&f_small, dtag[c->digital <= 8 ? c->digital : 5]) + 10 <= 188)
-		p = put_s(p, dtag[c->digital <= 8 ? c->digital : 5]);
-	if (radio_chan_skip(ch_zone, i)) put_s(p, "  skip");	// 1.3: left out of scans (4 changes it)
-}
-// 1.1.3: the zones the list shows (zmap): WaveX's own unless Settings hides it, Memories and Repeaters only with
-// channels in them (GitHub #18: the zones that come with WaveX should go), old radio zones unless hidden (radio.c)
-static uint8_t zmap[200]; static int zmap_n;
-static int zone_shown(int z) { if (z == 0) return !ui_setting(SET_ZWX)->v; if (z == 1 || z == 2) return zone_len(z) > 0; return 1; }
-int ui_zone_shown(int z) { return zone_shown(z); }	// 1.4.1: the PC lists the zones as the ZONES app does
-static void zmap_build(void) { zmap_n = 0; for (int z = 0; z < zone_count() && zmap_n < 200; z++) if (zone_shown(z)) zmap[zmap_n++] = (uint8_t)z; if (!zmap_n) zmap[zmap_n++] = 0; }
-static int zmap_pos(int z) { for (int i = 0; i < zmap_n; i++) if (zmap[i] == z) return i; return 0; }
-static int zmap_step(int z, int d) { zmap_build(); int p = zmap_pos(z); return zmap[(p + d + zmap_n) % zmap_n]; }
-static void zone_row(int i, char *a, char *b)
-{
-	int z = i < zmap_n ? zmap[i] : 0;
-	strncpy(a, zone_name(z), 14); a[14] = 0;
-	char *p = put_u(b, (uint32_t)zone_len(z), 1, ' ');
-	put_s(p, zone_is_codeplug(z) ? " ch  old" : " ch");
-}
-// 1.3: channel mode. A box at the left of each zone: ticked (0 in the list), the zone is one of those Up / Down and
-// the knob run through on the home screen, and that "My zones" scans
-#define ZTICK_W 14
-static void zone_tick_icon(int i, int x, int y, color_t bg)
-{
-	int z = i < zmap_n ? zmap[i] : 0;
-	int checked = radio_zone_ch(z);
-	color_t row[ZTICK_W];
-	for (int line = 0; line < ZTICK_W; line++) {
-		int edge = line < ZTICK_W / 2 ? line : ZTICK_W - 1 - line;
-		gfx_round_row(row, ZTICK_W, 4, edge, checked ? C_GREEN : C_DIM, bg);
-		if (!checked && edge >= 2) gfx_round_row(row + 2, ZTICK_W - 4, 3, edge - 2, bg, C_DIM);
-		if (checked) {
-			for (int k = 0; k < 3; k++) if (line == 7 + k || line == 8 + k) row[3 + k] = row[4 + k] = C_BG;
-			for (int k = 0; k < 5; k++) if (line == 8 - k || line == 9 - k) row[6 + k] = row[7 + k] = C_BG;
-		}
-		gfx_row(x, y + line, row, ZTICK_W);
-	}
-}
-static void zones_list_set(int sel) { list_set(&active_list, zmap_n, sel, zone_row); active_list.icon = zone_tick_icon; active_list.icon_width = ZTICK_W; }
-static char ch_title[24];
-static int ch_edit, ch_tap = -1, ch_tapi; static char ch_name[12]; static uint32_t ch_tap_ms;
-static void channels_open(int z)
-{
-	ch_zone = z;
-	list_set(&active_list, zone_len(z), z == radio_zone() && !radio_is_vfo() ? radio_index() : 0, ch_row);
-	strncpy(ch_title, zone_name(z), 16); ch_title[16] = 0;
-}
-static void channels_draw(void)
-{
-	if (ch_edit) { app_title("Rename"); gfx_round(CARD_X, 120, CARD_W, 40, 12, C_CARD, C_BG); gfx_text(&f_med, 16, 128, ch_name[0] ? ch_name : "", C_TEXT, C_CARD);
-		gfx_fill(16 + gfx_text_w(&f_med, ch_name) + 1, 130, 2, 20, C_BLUE);
-		gfx_text_c(&f_tiny, SAFE_W / 2, 180, "Letters on 2-9, 0 space", C_DIM, C_BG); gfx_text_c(&f_tiny, SAFE_W / 2, 196, "OK: save   Back: delete / leave", C_DIM, C_BG); return; }
-	list_draw(&active_list, ch_title, ch_zone == ZONE_MEM ? (active_list.count ? (dmr_offer[0] ? "8: save the shared channel" : "OK: listen   *: delete   #: rename   0: share   4: scan skip") : "Tools > Save VFO adds channels")	// 1.7: the keys written out (two lines)
-		: zone_is_mine(ch_zone) ? (active_list.count ? "OK: listen   #: edit   5: add   *: delete   2 8: move" : "5: add a channel here") : ch_zone == 0 ? "OK: listen   4: scan skip   1: find" : "OK: listen   P1 P2: zone   1: find");
-	if (!active_list.count) empty_card(IC_CHANNELS, C_GREEN, "No channels yet", ch_zone == ZONE_MEM ? "Tools > Save VFO keeps what you hear" : zone_is_mine(ch_zone) ? "5 adds the one the radio is on" : "This zone is empty");	// 1.7: it was a blank page
-}
-static int zdel_z = -1;		// 1.1.3: * twice deletes a zone of yours (the second within 3 s: del_ms)
-// 1.3: one of your zones renamed on the radio (7 in the zone list): letters on the keys as for a channel's name
-static int zr_on, zr_z; static char zr_buf[17];
-static void multitap(char *s, int max, int k);
-static void zren_draw(void)
-{
-	char t[80], *p = put_s(t, zr_buf); put_s(p, "_");
-	app_title("Zone name");
-	gfx_round(CARD_X, 70, CARD_W, 70, 14, C_CARD, C_BG);
-	gfx_text_c(gfx_text_w(&f_med, t) <= CARD_W - 16 ? &f_med : &f_small, SAFE_W / 2, 94, t, C_TEXT, C_CARD);
-	gfx_text_c(&f_tiny, SAFE_W / 2, 262, "0-9: letters   #: delete", C_DIM, C_BG);
-	gfx_text_c(&f_tiny, SAFE_W / 2, 278, "OK: save   Back: leave it", C_DIM, C_BG);
-}
-static const char *zone_hint(void)
-{
-	int z = active_list.count && active_list.selected < zmap_n ? zmap[active_list.selected] : -1;
-	return z >= 0 && zone_is_mine(z) ? (zdel_z == z ? "* again: delete this zone" : "OK: open   0: tick   #: new zone   *: delete   7: rename")	// 1.7: written out (two lines)
-		: z >= 0 && zone_is_codeplug(z) ? "OK: open   0: tick   5: copy to my zones" : "OK: open   0: tick   #: new zone";
-}
-static void zones_draw(void)
-{
-	if (zr_on) { zren_draw(); return; }
-	list_draw(&active_list, "Zones", zone_hint());
-}
-
 // ---- scan ----
 static void scan_draw_part(int full)
 {
@@ -521,7 +431,6 @@ static void star_tick(uint32_t ms)
 // through the zones. Dual watch stays on over power-off (saved.x[136]).
 static int dual_b = 11;		// WaveX zone index for the other side until one has been chosen (GMRS 1)
 static void side_show_other(void);
-static int zone_shown(int z);
 static void other_get(int *vfo, int *z, int *i, uint32_t *hz)
 {
 	if (saved.x[140] == 0xB1) { *vfo = saved.x[141]; *z = saved.x[142]; *i = saved.x[143] | saved.x[144] << 8; memcpy(hz, &saved.x[145], 4); }
@@ -588,7 +497,7 @@ static void dual_key(int k)
 		int zc = zone_count(), nz = vfo ? (k == K_P2 ? -1 : 0) : z;
 		for (int n = 0; n < zc; n++) {
 			nz = k == K_P2 ? (nz + 1) % zc : (nz + zc - 1) % zc;
-			if (zone_shown(nz) && zone_len(nz) > 0) break;
+			if (ui_zone_shown(nz) && zone_len(nz) > 0) break;
 		}
 		if (nz < 0 || zone_len(nz) < 1) return;
 		vfo = 0; z = nz; i = 0;
@@ -769,9 +678,79 @@ static int key_present(void) { for (int i = 0; i < 32; i++) if (saved.x[68 + i])
 // rotation and either way up, as the stock firmware's code search takes it. An inverted code is also some other
 // code the right way up (D023I = D047N): "own", the channel's code, is tried first so the answer is in its terms.
 // Returns the code (octal digits as a number, 0 none), *inv = inverted
-#include "legacy/wx11.inc"
-void ui_name_multitap(char *s, int max, int k) { multitap(s, max, k); }
-void ui_name_multitap_reset(void) { mt_tap = -1; }
+static int light_home;
+
+// ---- key actions (Settings > Keys): what SK1, and SK1 / SK2 / P1 / P2 held, do ----
+static void key_action(int a)
+{
+	switch (a) {
+	case 1: fm_button(); return;
+	case 2: light_home = screen == S_HOME; open_app(A_LIGHT); return;
+	case 3: radio_monitor(!radio_monitoring()); toast(radio_monitoring() ? "Monitor on" : "Monitor off"); if (screen == S_HOME) home_pills(); return;
+	case 4: if (screen != S_HOME) { screen = S_HOME; home_draw(); } radio_scan(!radio_scanning()); home_live(); return;
+	case 5: open_app(A_CALL); return;
+	case 6: open_app(A_SMETER); return;
+	case 7: { int was = radio_is_vfo() ? 0 : vfo_clean(); radio_toggle_vfo(); if (screen == S_HOME) home_draw(); vfo_clean_note(was); return; }	// (1.3: the VFO comes up clean)
+	case 8: { int z = radio_zone(), zc = zone_count();
+		for (int k = 0; k < zc; k++) { z = (z + 1) % zc; if (zone_len(z)) break; }
+		radio_select(z, 0); { char t[80], *p = put_s(t, "Zone "); strncpy(p, zone_name(z), 16); p[16] = 0; toast(t); }
+		if (screen == S_HOME) home_draw();
+		return; }
+	case 9: ui_setting(SET_POWER)->v = (uint8_t)((ui_setting(SET_POWER)->v + 1) % 3); settings_apply(SET_POWER);
+		{ char t[80], *p = put_s(t, "TX power "); put_s(p, v_pow[ui_setting(SET_POWER)->v]); toast(t); } return;
+	case 10: key_lock = !key_lock; status_bar(); toast(key_lock ? "Keys locked: hold Back or this key to unlock" : "Keys unlocked"); return;	// 1.5: the same key unlocks
+	case 11: dual_set(!radio_dual_on()); toast(radio_dual_on() ? "Dual watch on" : "Dual watch off"); if (screen == S_HOME) home_draw(); return;
+	case 12: open_app(A_TEXT); return;
+	case 13: open_app(A_GPS); return;
+	case 14: open_app(A_WEATHER); return;
+	case 15: open_app(A_FIND); return;
+	case 16: quick_open(); return;	// (PR #153)
+	}
+}
+static int pend_key, pend_fired, k11_bypass;
+static uint32_t pend_ms;
+static int long_setting(int k)
+{
+	if (k == K_SK1) return SET_SK1L;
+	if (k == K_SK2) return SET_SK2L;
+	if (screen != S_HOME) return -1;	// P1 / P2 held: only on the home screen (lists use them)
+	return k == K_P1 ? SET_P1L : k == K_P2 ? SET_P2L : -1;
+}
+static void ui_key2(int k);
+static int keys11_key(int k)		// 1: this key is handled (or waits to see whether it is held)
+{
+	if (k11_bypass) return 0;
+	if (pend_key) return k == pend_key;	// its auto-repeat while held
+	int ls = long_setting(k);
+	if (ls >= 0 && ui_setting(ls)->v) { pend_key = k; pend_fired = 0; pend_ms = 0; return 1; }
+	// 1.3: SK1 held with no hold job set. On the VFO: straight back to the channels, from any mode. On a channel, with
+	// another zone in channel mode to go to: that zone (zone to zone without stepping through every channel). The
+	// press then acts when the key is let go; with nothing to hold for it acts at once, as before
+	if (k == K_SK1 && ls >= 0 && screen == S_HOME && (radio_is_vfo() || radio_zone_ch_other()) && !ui_setting(SET_SK1K)->v && !home_entry.frequency[0] && !home_entry.channel[0]) { pend_key = k; pend_fired = 0; pend_ms = 0; return 1; }
+	if (k == K_SK1 && ui_setting(SET_SK1K)->v && screen == S_HOME) { key_action(ui_setting(SET_SK1K)->v); return 1; }
+	return 0;
+}
+static void keys11_tick(uint32_t ms)
+{
+	if (!pend_key) return;
+	if (raw_key == pend_key) {
+		pend_ms += ms;
+		if (pend_ms >= 700 && !pend_fired) {
+			int ls = long_setting(pend_key); pend_fired = 1;
+			if (ls >= 0 && ui_setting(ls)->v) key_action(ui_setting(ls)->v);
+			else if (pend_key == K_SK1 && screen == S_HOME && radio_is_vfo()) { if (rv.scan) radio_scan(0); to_channels(); home_draw(); if (!radio_is_vfo()) ch_note(); }	// 1.3
+			else if (pend_key == K_SK1 && screen == S_HOME && radio_zone_ch_jump()) { home_draw(); ch_note(); }
+		}
+		return;
+	}
+	int k = pend_key; pend_key = 0;
+	if (pend_fired) return;
+	// 1.1.2: a quick SK1 press does the "SK1 key" action when one is set, also with an "SK1 hold" action (it fell back
+	// to the default job then, whatever SK1 key said)
+	if (k == K_SK1 && ui_setting(SET_SK1K)->v && screen == S_HOME) { key_action(ui_setting(SET_SK1K)->v); return; }
+	k11_bypass = 1; ui_key2(k); k11_bypass = 0;	// let go quickly: the key's normal job
+}
+
 #include "legacy/gw.inc"		// APRS+: Reflectors, the gateways of hotspots and repeaters (Copyright (C) 2026 Manuel - EA7JRS)
 static uint8_t chat_from_ct; static void chats_with(uint32_t peer, int group);	// (chats.inc: PR #162, a contact's chat from Contacts)
 #include "legacy/contacts.inc"	// 1.7: Contacts, a page for each mode
@@ -864,7 +843,7 @@ static int sstv_key(int k)		// 1: the key was taken (the typed frequency)
 	else if (k == K_STAR) { int dot = 0; for (int i = 0; i < n; i++) dot |= sstv_buf[i] == '.'; if (!dot && n && n < 10) { sstv_buf[n] = '.'; sstv_buf[n + 1] = 0; } }
 	else if (k == K_BACK) { if (n) sstv_buf[n - 1] = 0; else sstv_typing = 0; }
 	else if (k == K_OK) {
-		uint32_t hz = n ? ed_parse_mhz(sstv_buf) : 0;
+		uint32_t hz = n ? ui_parse_mhz(sstv_buf) : 0;
 		if (n && (hz < 16000000 || hz > rf_rx_max())) { toast("Out of the radio's range"); return 1; }
 		sstv_typing = 0;
 		memcpy(&saved.x[60], &hz, 4); settings_dirty();
@@ -923,6 +902,8 @@ static void app_draw(void)
 	}
 }
 
+void ui_switch_app_view(ui_app_t app) { app_id = app; }
+
 void open_app(ui_app_t id)
 {
 	fm_reset_view(); msg_from = 0;	// (EA7JRS: MESSAGES sets it again after)
@@ -932,7 +913,7 @@ void open_app(ui_app_t id)
 	screen = S_APP;
 	app_id = id;
 	if (id == A_CHANNELS) channels_open(radio_zone());
-	if (id == A_ZONES) { zmap_build(); zdel_z = -1; zones_list_set(zmap_pos(radio_zone())); }
+	if (id == A_ZONES) zones_open();
 	ysf_wx_list = 0; if (id == A_WIRESX) wiresx_open();	// (EA7JRS: its rooms' list shares the scope's waterfall)
 	if (id == A_SCOPE) scope_app_open();
 	if (id == A_HUNT) hunt_open();
@@ -1001,22 +982,7 @@ static void app_key(int k)
 	if (app_id == A_CALL) { call_key(k); return; }
 	if (app_id == A_WXALERT) { weather_alert_dismiss(); return; }
 	if (app_id == A_CHEDIT) { ched_key(k); return; }
-	if (app_id == A_ZONES && zr_on) {		// 1.3: typing a zone's new name
-		int n = (int)strlen(zr_buf);
-		if (k >= K_0 && k <= K_9) multitap(zr_buf, 16, k);
-		else if (k == K_HASH) { if (n) zr_buf[n - 1] = 0; mt_tap = -1; }
-		else if (k == K_BACK) zr_on = 0;
-		else if (k == K_OK) {
-			zr_on = 0;
-			int ok = n && chans_rename_zone(zone_mine_index(zr_z), zr_buf);
-			zones_draw();
-			if (n) toast(ok ? "Renamed" : "Not renamed");
-			return;
-		}
-		else return;
-		zones_draw();
-		return;
-	}
+	if (app_id == A_ZONES && zones_edit_key(k)) return;
 	if (app_id == A_NUMENT) { nument_key(k); return; }
 	if (k == K_BACK && app_id == A_FIND && find_back()) return;
 	if (k == K_BACK && app_id == A_VOR && vor_back(&active_list)) return;
@@ -1033,7 +999,7 @@ static void app_key(int k)
 	if (k == K_BACK && app_id == A_P25 && p25_back()) return;
 	if (k == K_BACK && app_id == A_INBOX && inbox_back()) return;	// EA7JRS
 	if (k == K_BACK && app_id == A_CHATS && chats_back()) return;
-	if (k == K_BACK && app_id == A_CHANNELS && ch_edit) { int n = (int)strlen(ch_name); if (n) ch_name[n - 1] = 0; else ch_edit = 0; ch_tap = -1; channels_draw(); return; }
+	if (k == K_BACK && app_id == A_CHANNELS && channels_back()) return;
 	if (k == K_BACK && app_id == A_CONTACTS && contacts_back()) return;
 	if (k == K_BACK && app_id == A_SAT && sats_back(&active_list)) return;
 	if (k == K_BACK && app_id == A_PAGER && page_view >= 0) { page_view = -1; pager_draw(); return; }
@@ -1083,96 +1049,8 @@ static void app_key(int k)
 	case A_FIND: find_key(k); return;
 	case A_TRACKAPP: trackapp_key(k); return;
 	case A_CB: cb_key(k); return;
-	case A_CHANNELS:
-		if (ch_edit) {				// renaming a memory: multi-tap letters
-			int n = (int)strlen(ch_name);
-			if (k >= K_0 && k <= K_9) {
-				static const char *const nt[10] = { " 0", "-/1", "ABC2", "DEF3", "GHI4", "JKL5", "MNO6", "PQRS7", "TUV8", "WXYZ9" };
-				int d = k - K_0, m = (int)strlen(nt[d]);
-				if (d == ch_tap && ch_tap_ms < 1000 && n) { ch_tapi = (ch_tapi + 1) % m; ch_name[n - 1] = nt[d][ch_tapi]; }
-				else if (n < 11) { ch_tapi = 0; ch_name[n] = nt[d][0]; ch_name[n + 1] = 0; }
-				ch_tap = d; ch_tap_ms = 0;
-			} else if (k == K_OK) { if (n) radio_rename(active_list.selected, ch_name); ch_edit = 0; channels_open(ZONE_MEM); toast("Renamed"); }
-			channels_draw(); return;
-		}
-		if (channels_key11(k)) return;
-		if (k == K_8 && ch_zone == ZONE_MEM && dmr_offer[0]) {	// save the channel someone shared
-			char nm[17] = ""; uint32_t v[5] = { 0 }; int f = 0, n = 0; const char *s = dmr_offer;
-			while (*s && *s != '|' && n < 12) nm[n++] = *s++;
-			nm[n] = 0;
-			while (*s && f < 5) { s++; uint32_t x = 0; while (*s >= '0' && *s <= '9') x = x * 10 + (uint32_t)(*s++ - '0'); v[f++] = x; }
-			int w = *s == '|' ? s[1] == '1' : 1;
-			if (f >= 2 && radio_mem_add(nm, v[0], v[1], (uint16_t)v[2], (uint16_t)v[3], w)) { dmr_offer[0] = 0; channels_open(ZONE_MEM); toast("Shared channel saved"); }
-			else toast("Memories full or bad channel");
-			channels_draw(); return;
-		}
-		if (k == K_0 && active_list.count) {			// share this channel over DMR (to the talk group you're on)
-			const chan_t *c = zone_chan(ch_zone, active_list.selected);
-			char t[80], *p = put_s(t, "#WXH ");
-			for (int i = 0; i < 12 && c->name[i]; i++) *p++ = c->name[i] == '|' ? ' ' : c->name[i];
-			*p++ = '|'; p = put_u(p, c->rx, 1, ' '); *p++ = '|'; p = put_u(p, c->tx, 1, ' '); *p++ = '|'; p = put_u(p, c->rx_tone, 1, ' ');
-			*p++ = '|'; p = put_u(p, c->tx_tone, 1, ' '); *p++ = '|'; *p++ = c->wide ? '1' : '0'; *p = 0;
-			if (rv.mode != 1) { toast("Sharing goes over DMR: switch to DMR"); return; }
-			toast(radio_text_send(t) ? "Channel shared" : radio_tx_why());
-			return;
-		}
-		if (k == K_HASH && ch_zone == ZONE_MEM && active_list.count) { ch_edit = 1; ch_name[0] = 0; ch_tap = -1; channels_draw(); return; }
-		if (k == K_OK && active_list.count) { radio_select(ch_zone, active_list.selected); screen = S_HOME; home_draw(); return; }
-		if (k == K_STAR && ch_zone == ZONE_MEM && active_list.count) {
-			radio_delete(ZONE_MEM, active_list.selected);
-			channels_open(ZONE_MEM); channels_draw(); toast("Deleted"); return;
-		}
-		if ((k == K_P1 || k == K_P2) && zone_count() > 1) {
-			channels_open(zmap_step(ch_zone, k == K_P2 ? 1 : -1));	// 1.1.3: the shown zones only
-			channels_draw(); return;
-		}
-		list_key(&active_list, k);
-		break;
-	case A_ZONES:
-		if (zones_key11(k)) return;
-		if (k == K_OK && active_list.count) { channels_open(zmap[active_list.selected]); app_id = A_CHANNELS; channels_draw(); return; }
-		if (k == K_STAR && active_list.count && zone_is_mine(zmap[active_list.selected])) {	// 1.1.3: delete one of your zones (* twice)
-			int z = zmap[active_list.selected];
-			if (zdel_z != z || del_ms > 3000) { zdel_z = z; del_ms = 0; zones_draw(); return; }
-			toast("Deleting...");
-			int ok = radio_delete_zone(z);	// 1.2: the zone in use follows the numbers
-			zdel_z = -1;
-			zmap_build(); zones_list_set(active_list.selected < zmap_n ? active_list.selected : zmap_n - 1);
-			toast(ok ? "Zone deleted" : "Couldn't delete it"); zones_draw(); return;
-		}
-		if (k == K_0 && active_list.count) {		// 1.3: in channel mode, or out of it
-			int z = zmap[active_list.selected], on = !radio_zone_ch(z);
-			zdel_z = -1;
-			if (!radio_zone_ch_set(z, on)) { toast("Couldn't save that"); return; }
-			// 1.3.1: ticked while the radio is on a zone that isn't ticked (or on the VFO): the radio goes to it, its
-			// first channel, so home shows the zone just picked (it stayed on the old zone before)
-			int moved = on && zone_len(z) && (radio_is_vfo() || !radio_zone_ch(radio_zone()));
-			if (moved) radio_select(z, 0);
-			zones_draw();
-			toast(!on ? "Out of channel mode" : moved ? "In channel mode: on this zone now" : radio_zone_ch_count() > 1 ? "In channel mode with the others" : zone_len(z) ? "In channel mode" : "In channel mode (no channels yet)");
-			return;
-		}
-		if (k == K_7 && active_list.count && zone_is_mine(zmap[active_list.selected])) {	// 1.3: rename one of your zones
-			zr_z = zmap[active_list.selected]; zr_on = 1; mt_tap = -1;
-			strncpy(zr_buf, zone_name(zr_z), 16); zr_buf[16] = 0;
-			zones_draw(); return;
-		}
-		if (k == K_STAR && active_list.count) {		// 1.3: not one of yours: say why * does nothing here
-			int z = zmap[active_list.selected];
-			toast(z == 0 ? "Built in. Settings can hide it" : z == ZONE_MEM ? "Open it: * deletes a memory" : z == ZONE_RPT ? "Loaded from the PC page"
-				: zone_is_codeplug(z) ? "Old zone: 5 copies it" : "Part of this firmware");
-			return;
-		}
-		if (k == K_5 && active_list.count && zone_is_codeplug(zmap[active_list.selected])) {	// 1.1.3: an old radio zone into your zones
-			toast("Copying...");
-			int nz = radio_copy_zone(zmap[active_list.selected]);
-			zmap_build(); zones_list_set(nz >= 0 ? zmap_pos(nz) : active_list.selected);
-			toast(nz >= 0 ? "Copied to your zones" : "No room for another zone"); zones_draw(); return;
-		}
-		zdel_z = -1;
-		list_key(&active_list, k);
-		if (k == K_UP || k == K_DOWN) list_hint(&active_list, zone_hint());
-		break;
+	case A_CHANNELS: channels_key(k); return;
+	case A_ZONES: zones_key(k); return;
 	case A_SCAN:
 		if (k == K_OK) radio_scan(!radio_scanning());
 		else if (k == K_UP || k == K_DOWN) radio_step(k == K_UP ? 1 : -1);
@@ -1245,7 +1123,7 @@ void ui_open_home(void) { screen = S_HOME; home_draw(); }
 void ui_open_apps(void) { screen = S_APPS; apps_draw(); }
 void ui_open_settings(void) { screen = S_SETTINGS; settings_draw(); }
 void ui_open_settings_root(void) { settings_reset_view(); ui_open_settings(); }
-void ui_request_channel_tg(uint32_t first_digit) { ne_seed = first_digit; nument_want = 5; }
+void ui_show_number_entry(void) { screen = S_APP; app_id = A_NUMENT; nument_draw(); }
 void ui_show_weather_alert(void) { screen = S_APP; app_id = A_WXALERT; weather_alert_draw(); }
 void ui_open_about(void) { screen = S_ABOUT; about_draw(); }
 
@@ -1580,11 +1458,11 @@ void ui_tick_start(uint32_t ms)
 void ui_tick_input_and_inbox(uint32_t ms)
 {
 	tx_tap_ms += ms;
-	if (nument_want && screen == S_SETTINGS) { int w = nument_want; nument_want = 0; nument_open(w); }
+	nument_tick();
 	{ static uint8_t once; if (!once) { once = 1; if (saved.x[136] == 1) radio_dual(1); } }	// 1.3: dual watch as it was at power-off
 	{ static uint32_t up_ms, ib_seq; up_ms += ms; inbox_clock(rv.hour, rv.minute, up_ms / 60000u); dmr_clock_min = (uint16_t)(rv.hour * 60 + rv.minute);	// EA7JRS: the inbox's clock; a new message shows
 	  if (inbox_seq != ib_seq) { ib_seq = inbox_seq; if (screen == S_APPS) apps_draw(); else if (screen == S_APP && (app_id == A_INBOX || app_id == A_MSGS) && inbox_seq != inbox_drawn_seq) app_draw(); } }	// (not again for what it showed when opened)
-	keys11_tick(ms); star_tick(ms); gw_tick(ms); contacts_tick(ms); ssdv_tick(); mt_ms += ms; del_ms += ms; trackapp_elapsed(ms); if (skip_ms < 999999) skip_ms += ms;
+	keys11_tick(ms); star_tick(ms); gw_tick(ms); contacts_tick(ms); ssdv_tick(); ui_name_entry_tick(ms); channel_delete_elapsed(ms); trackapp_elapsed(ms); if (skip_ms < 999999) skip_ms += ms;
 	weather_tick(ms); weather_alert_tick(ms); sleep11_tick(ms); pass_alarm_tick(ms);
 }
 
@@ -1644,7 +1522,7 @@ void ui_tick_idle(uint32_t ms)
 		uint32_t lim = al[ui_setting(SET_AUTOLOCK)->v % 5];
 		if (lim && !key_lock && idle_key_ms > lim && screen != S_PIN) { key_lock = 1; if (screen == S_HOME) { status_bar(); toast("Keys locked"); } }
 	}
-	morse_elapsed(ms); ch_tap_ms += ms;
+	morse_elapsed(ms); channel_name_elapsed(ms);
 	morse_tick(ms);
 	if (ui_is_app(A_RSSI)) graph_tick(ms);
 #ifdef WAVEX_VOX
