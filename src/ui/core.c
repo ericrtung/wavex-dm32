@@ -15,6 +15,8 @@
 #include "fm.h"
 #include "ssdv_app.h"
 #include "sweep_tools.h"
+#include "support_tools.h"
+#include "name_entry.h"
 #include "format.h"
 #include "list.h"
 #include "navigation.h"
@@ -88,10 +90,10 @@
 
 radio_view_t rv;
 static ui_list_t active_list = { .hint_y = -1 };
+ui_list_t *ui_screen_list(void) { return &active_list; }
 
 static ui_screen_t screen;
 static ui_app_t app_id = A_NONE;
-static int tool_i;
 static uint32_t idle_key_ms;
 static ui_home_entry_t home_entry;
 static ui_toast_t active_toast;
@@ -297,8 +299,6 @@ void ui_key_raw(int k)
 // the rows on screen are (there was nothing to say that DMR & digital has 17 rows below its first five). Each pixel
 // painted once (issue #74)
 static void app_leave(void);
-#include "legacy/extras.inc"
-#include "legacy/cwb.inc"
 
 // ---- channels and zones ----
 static int ch_zone;
@@ -770,8 +770,8 @@ static int key_present(void) { for (int i = 0; i < 32; i++) if (saved.x[68 + i])
 // code the right way up (D023I = D047N): "own", the channel's code, is tried first so the answer is in its terms.
 // Returns the code (octal digits as a number, 0 none), *inv = inverted
 #include "legacy/wx11.inc"
-static void wp_multitap(char *s, int max, int k) { multitap(s, max, k); }	// 1.7: the waypoints' names (extras.inc)
-static void wp_tap_reset(void) { mt_tap = -1; }
+void ui_name_multitap(char *s, int max, int k) { multitap(s, max, k); }
+void ui_name_multitap_reset(void) { mt_tap = -1; }
 #include "legacy/gw.inc"		// APRS+: Reflectors, the gateways of hotspots and repeaters (Copyright (C) 2026 Manuel - EA7JRS)
 static uint8_t chat_from_ct; static void chats_with(uint32_t peer, int group);	// (chats.inc: PR #162, a contact's chat from Contacts)
 #include "legacy/contacts.inc"	// 1.7: Contacts, a page for each mode
@@ -1063,66 +1063,18 @@ static void app_key(int k)
 		if (k == K_UP || k == K_DOWN) { if (list_key(&active_list, k)) list_hint(&active_list, msg_apps[active_list.selected < NMSGAPPS ? active_list.selected : 0].what); break; }	// (only the rows and the line under them)
 		if (k == K_OK || (k >= K_1 && k <= K_5)) { int i = k == K_OK ? active_list.selected : k - K_1; if (i < NMSGAPPS) msgs_open(i); }
 		break;
-	case A_IMAGES:			// EA7JRS (PR #123): SSTV and SSDV
-		if (k == K_UP || k == K_DOWN) { if (list_key(&active_list, k)) list_hint(&active_list, img_apps[active_list.selected < 2 ? active_list.selected : 0].what); break; }
-		if (k == K_OK || k == K_1 || k == K_2) { int i = k == K_OK ? active_list.selected : k - K_1; if (i < 2) open_app(img_apps[i].app); }
-		break;
-	case A_DV:			// EA7JRS: the DV tile's list
-		if (k == K_UP || k == K_DOWN) { if (list_key(&active_list, k)) list_hint(&active_list, dv_apps[active_list.selected < 4 ? active_list.selected : 0].what); break; }	// (only the rows and the line under them)
-		if (k == K_OK || (k >= K_1 && k <= K_4)) { int i = k == K_OK ? active_list.selected : k - K_1; if (i < 4) open_app(dv_apps[i].app); }
-		break;
-	case A_TOOLS:
-		list_key(&active_list, k);
-		tool_i = active_list.selected;
-		if (k != K_OK) break;
-		switch (tool_i) {
-		case T_GRAPH: open_app(A_RSSI); return;
-		case T_TONE: open_app(A_TONE); return;
-		case T_MORSE: open_app(A_MORSE); return;
-		case T_CHECK: open_app(A_RADIOCHK); return;
-		case T_REF: open_app(A_REF); return;
-		case T_LIGHT: open_app(A_LIGHT); return;
-		case T_CLONE: open_app(A_CLONE); return;
-		case T_SMETER: open_app(A_SMETER); return;
-		case T_WAYPT: open_app(A_WAYPT); return;
-		case T_DTMF: open_app(A_DTMF); return;
-		case T_NET: open_app(A_NET); return;
-		case T_TRACK: open_app(A_TRACKAPP); return;
-		case T_FCOUNT: open_app(A_FCOUNT); return;
-		case T_VOR: open_app(A_VOR); return;
-		case T_FIND: open_app(A_FIND); return;
-		case T_ABOUT: screen = S_ABOUT; ui_redraw(); return;
-		case T_REV: case T_TALK: {
-			int m = tool_i == T_REV ? 1 : 2;
-			if (!radio_has_split()) { toast("No repeater split here"); return; }
-			radio_repeater_mode(radio_repeater_mode_get() == m ? 0 : m);
-			list_row(&active_list, tool_i);
-			toast(radio_repeater_mode_get() == 1 ? "Reverse on" : radio_repeater_mode_get() == 2 ? "Talkaround on" : "Repeater normal");
-			return;
-		}
-		case T_SAVE: {
-			if (!radio_is_vfo()) { toast("Use VFO first (SK1)"); return; }
-			int n = radio_save_vfo();
-			if (n) { char t[80], *p = put_s(t, "In Memories as ch "); put_u(p, (uint32_t)n, 1, ' '); toast(t); }	// 1.1.3: says where it went
-			else toast("Memories are full");
-			return;
-		}
-		}
-		break;
+	case A_IMAGES: images_key(k); return;
+	case A_DV: dvapps_key(k); return;
+	case A_TOOLS: tools_key(k); return;
 	case A_TONE:
 		if (k == K_OK) { int f = tonefind.kind; tone_leave(1); toast(f ? "Kept: receive and transmit" : "Nothing found"); open_app(A_TOOLS); return; }
 		tone_key(k);
 		break;
-	case A_RSSI:
-		if (k == K_OK) { gr_scale_auto = !gr_scale_auto; if (!gr_scale_auto) { gr_lo = -130; gr_hi = -40; } graph_draw(1); }
-		if (k == K_UP || k == K_DOWN) { gr_win = (gr_win + (k == K_UP ? 1 : 4)) % 5; graph_draw(1); }
-		break;
 	case A_MORSE: morse_key(k); return;
 	case A_REF: ref_key(k); return;
 	case A_CLONE: clone_key(k); return;
-	case A_SMETER: if (k == K_OK) { sm_peak = -999; smeter_draw(0); }
-		if (k == K_HASH) { if (sm_ref > -999) { sm_ref = -999; toast("Antenna check off"); } else { sm_ref = rf.dbm; toast("Antenna A saved: swap"); } smeter_draw(0); }
-		return;
+	case A_RSSI: graph_key(k); return;
+	case A_SMETER: smeter_key(k); return;
 	case A_WAYPT: waypt_key(k); return;
 	case A_DTMF: dtmf_key(k); return;
 	case A_WIRESX: wiresx_key(k); return;
@@ -1130,12 +1082,7 @@ static void app_key(int k)
 	case A_NET: net_key(k); return;
 	case A_FIND: find_key(k); return;
 	case A_TRACKAPP: trackapp_key(k); return;
-	case A_CB:
-		list_key(&active_list, k);
-		cb_i = active_list.selected;
-		if (k == K_OK) { int was = vfo_clean(); radio_vfo(cb_hz(cb_i)); screen = S_HOME; home_draw(); vfo_clean_note(was); return; }
-		if (k == K_HASH) cb_mod_toggle();
-		break;
+	case A_CB: cb_key(k); return;
 	case A_CHANNELS:
 		if (ch_edit) {				// renaming a memory: multi-tap letters
 			int n = (int)strlen(ch_name);
@@ -1637,7 +1584,7 @@ void ui_tick_input_and_inbox(uint32_t ms)
 	{ static uint8_t once; if (!once) { once = 1; if (saved.x[136] == 1) radio_dual(1); } }	// 1.3: dual watch as it was at power-off
 	{ static uint32_t up_ms, ib_seq; up_ms += ms; inbox_clock(rv.hour, rv.minute, up_ms / 60000u); dmr_clock_min = (uint16_t)(rv.hour * 60 + rv.minute);	// EA7JRS: the inbox's clock; a new message shows
 	  if (inbox_seq != ib_seq) { ib_seq = inbox_seq; if (screen == S_APPS) apps_draw(); else if (screen == S_APP && (app_id == A_INBOX || app_id == A_MSGS) && inbox_seq != inbox_drawn_seq) app_draw(); } }	// (not again for what it showed when opened)
-	keys11_tick(ms); star_tick(ms); gw_tick(ms); contacts_tick(ms); ssdv_tick(); mt_ms += ms; del_ms += ms; tr_clear_ms += ms; if (skip_ms < 999999) skip_ms += ms;
+	keys11_tick(ms); star_tick(ms); gw_tick(ms); contacts_tick(ms); ssdv_tick(); mt_ms += ms; del_ms += ms; trackapp_elapsed(ms); if (skip_ms < 999999) skip_ms += ms;
 	weather_tick(ms); weather_alert_tick(ms); sleep11_tick(ms); pass_alarm_tick(ms);
 }
 
@@ -1646,7 +1593,7 @@ void ui_tick_activity(uint32_t ms)
 	dmrchk_tick(ms, ui_is_app(A_DMRCHK) && !active_toast.remaining_ms);
 	if (ui_is_app(A_FCOUNT)) fcount_tick(ms);
 	if (ui_is_app(A_VOR)) vor_tick(&active_list, ms);
-	{ static uint32_t tk_t, tk_n; if (screen == S_APP && app_id == A_TRACKAPP && !active_toast.remaining_ms && (tk_t += ms) >= 1000) { tk_t = 0; if (track_points() != tk_n) { tk_n = track_points(); trackapp_draw(); } } }
+	if (ui_is_app(A_TRACKAPP)) trackapp_refresh(ms);
 	// 1.1.2: unlocking works on every screen (auto-lock can lock in a menu, where only Home took the hold: issue #54)
 	if (raw_key == K_BACK && (screen == S_HOME || key_lock) && !lock_fired && (raw_ms += ms) >= 1500) {
 		lock_fired = 1; key_lock = !key_lock;
@@ -1654,10 +1601,10 @@ void ui_tick_activity(uint32_t ms)
 	}
 	if (screen == S_APP && app_id == A_GAME) games_tick(ms);
 	if (screen == S_APP && app_id == A_TONE) tone_tick(ms); else radio_tone_find(0);	// (the finder only while its app is up)
-	{ static uint32_t sm_t; if (screen == S_APP && app_id == A_SMETER && (sm_t += ms) >= 100) { sm_t = 0; smeter_draw(0); }
+	if (ui_is_app(A_SMETER)) smeter_tick(ms);
 	  if (screen == S_APP && app_id == A_WAYPT) waypt_tick(ms);	// 1.7: the list's distances, the rose; second presses time out
 	  if (screen == S_APP && app_id == A_WIRESX) wiresx_tick(ms);	// (PR #120: the node's answers and its rooms as they come)
-	  if (screen == S_APP && app_id == A_NET && !active_toast.remaining_ms && (net_hits() != net_seen || net_up() != net_was)) net_draw(0); }
+	if (ui_is_app(A_NET)) net_view_refresh();
 	call_tick(ms);
 }
 
@@ -1697,10 +1644,9 @@ void ui_tick_idle(uint32_t ms)
 		uint32_t lim = al[ui_setting(SET_AUTOLOCK)->v % 5];
 		if (lim && !key_lock && idle_key_ms > lim && screen != S_PIN) { key_lock = 1; if (screen == S_HOME) { status_bar(); toast("Keys locked"); } }
 	}
-	mo_tap_ms += ms; ch_tap_ms += ms;
-	cwb_tick(ms);		// the CW beacon and the fox (cwb.inc)
-	{ static uint32_t ca; if (screen == S_APP && app_id == A_MORSE && mo_page && (ca += ms) >= 1000) { ca = 0; cwb_draw(0); } }
-	{ static uint32_t ga; if (screen == S_APP && app_id == A_RSSI && (ga += ms) >= (uint32_t)gr_secs[gr_win] * 1000u / GR_W) { ga = 0; graph_draw(0); } }
+	morse_elapsed(ms); ch_tap_ms += ms;
+	morse_tick(ms);
+	if (ui_is_app(A_RSSI)) graph_tick(ms);
 #ifdef WAVEX_VOX
 	settings_vox_tick(ms);
 	{ static int vs = -1; int v = radio_vox_on() + (rv.vox ? 2 : 0); if (v != vs) { vs = v; if (screen != S_ABOUT && !active_toast.remaining_ms) status_bar(); } }	// 1.5: VOX in the top bar

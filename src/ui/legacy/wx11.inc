@@ -220,62 +220,6 @@ static void find_key(int k)
 }
 static int find_back(void) { int n = (int)strlen(fd_q); if (!n) return 0; fd_q[n - 1] = 0; mt_tap = -1; find_run(); active_list.selected = active_list.top = 0; find_draw(); return 1; }
 
-// ---- the sleep timer: the radio turns itself off after the time set (main.c asks ui_sleep_due) ----
-static uint32_t sleep_ms, sleep_left_ms;
-void sleep11_set(int v) { static const uint32_t m[] = { 0, 15, 30, 60, 120 }; sleep_left_ms = m[v % 5] * 60000u; sleep_ms = 0; }
-static void sleep11_tick(uint32_t ms)
-{
-	if (!sleep_left_ms) return;
-	uint32_t was = sleep_left_ms;
-	sleep_left_ms = sleep_left_ms > ms ? sleep_left_ms - ms : 1;
-	if (was > 60000 && sleep_left_ms <= 60000) toast("Sleep: off in 1 minute");
-}
-int ui_sleep_due(void) { return sleep_left_ms == 1; }
-
-// ---- the satellite pass alarm: a chime and a note this long before a pass begins ----
-static double pa_said[MAXSATS];
-static void pass_alarm_tick(uint32_t ms)
-{
-	static uint32_t t;
-	if (!ui_setting(SET_SATALARM)->v || !gps.have_time || !have_pos() || (t += ms) < 200) return;
-	t = 0;
-	if (!(screen == S_APP && app_id == A_SAT)) sats_step(jd_now(), obs_lat(), obs_lon(), 1);
-	double now = jd_now(), lead = (ui_setting(SET_SATALARM)->v == 1 ? 5.0 : 10.0) / 1440.0;
-	for (int i = 0; i < NSATS; i++) {
-		double r = passes[i].rise_jd;
-		if (r > now && r - now <= lead && pa_said[i] != r && passes[i].max_el >= 10.0) {
-			pa_said[i] = r;
-			char t2[80], *p = put_s(t2, satdefs[i].name); p = put_s(p, " pass in "); put_u(p, (uint32_t)((r - now) * 1440.0 + 0.5), 1, ' '); p = t2 + strlen(t2); put_s(p, " min");
-			backlight(1); toast(t2); beep_tone(880, 120); beep_tone(0, 60); beep_tone(1175, 160); beep_done();
-		}
-	}
-}
-
-// ---- Tools > GPS track ----
-static uint32_t tr_clear_ms = 999999;
-static void trackapp_draw(void)
-{
-	char t[80], *p;
-	app_title("GPS track");
-	gfx_round(CARD_X, 56, CARD_W, 150, 14, C_CARD, C_BG);
-	uint32_t ev = track_every();
-	p = put_s(t, ev ? "Logging every " : "Not logging");
-	if (ev) { if (ev >= 60) { p = put_u(p, ev / 60, 1, ' '); put_s(p, " min"); } else { p = put_u(p, ev, 1, ' '); put_s(p, " s"); } }
-	gfx_text(&f_small, 16, 66, t, ev ? C_GREEN : C_DIM, C_CARD);
-	p = put_u(t, track_points(), 1, ' '); put_s(p, " points saved");
-	gfx_text(&f_med, 16, 96, t, C_TEXT, C_CARD);
-	gfx_text(&f_small, 16, 130, gps.fix ? "GPS: fix" : "GPS: no fix yet", gps.fix ? C_GREEN : C_ORANGE, C_CARD);
-	gfx_text(&f_tiny, 16, 160, "GPX file: on the cable, at", C_DIM, C_CARD);
-	gfx_text(&f_tiny, 16, 178, "wavexradio.com/dm32 > Track", C_DIM, C_CARD);
-	gfx_text_c(&f_tiny, SAFE_W / 2, 262, "OK: start / stop   * twice: clear", C_DIM, C_BG);
-	gfx_text_c(&f_tiny, SAFE_W / 2, 278, "Settings > Scan & more: how often", C_DIM, C_BG);
-}
-static void trackapp_key(int k)
-{
-	if (k == K_OK) { ui_setting(SET_TRACK)->v = track_every() ? 0 : (ui_setting(SET_TRACK)->v ? ui_setting(SET_TRACK)->v : 2); if (!track_every() && !ui_setting(SET_TRACK)->v) ui_setting(SET_TRACK)->v = 2; settings_apply(SET_TRACK); trackapp_draw(); return; }
-	if (k == K_STAR) { if (tr_clear_ms < 2000) { track_clear(); toast("Track cleared"); trackapp_draw(); tr_clear_ms = 999999; } else { tr_clear_ms = 0; toast("Press * again to clear"); } }
-}
-
 // ---- 1.1: typing a custom repeater offset (kHz, # for + / -) or a custom DMR talk group, from Settings ----
 // (1.3: the UTC offset; 1.5.1 (GitHub #111): kind 4, the APRS frequency, six digits, 144630 = 144.630 MHz)
 static int ne_kind; static uint32_t ne_val; static int ne_neg;

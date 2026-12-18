@@ -27,3 +27,4 @@ void list_rows(ui_list_t *list);
 void list_row(ui_list_t *list, int i);
 void list_hint(ui_list_t *list, const char *hint);
 int list_key(ui_list_t *list, int key);
+ui_list_t *ui_screen_list(void);

@@ -1,4 +1,100 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "support_tools.h"
+#include "board.h"
+#include "boot.h"
+#include "chrome.h"
+#include "contacts.h"
+#include "draw.h"
+#include "fmath.h"
+#include "fonts.h"
+#include "format.h"
+#include "gfx.h"
+#include "gps.h"
+#include "icons.h"
+#include "mini.h"
+#include "overlay.h"
+#include "preferences.h"
+#include "radio.h"
+#include "rf.h"
+#include "route.h"
+#include "settings.h"
+#include "ui.h"
+#include "aprs_app.h"
+#include "c7000.h"
+#include "geo.h"
+#include "morse.h"
+
+static void cwb_draw(int full); static void cwb_key_in(int k); static uint8_t mo_page;	// (cwb.inc: the CW beacon, the app's second page)
+// ---- Morse: type a message; OK plays it here (practice), # sends it on the air (FM, a 700 Hz tone);
+// * a practice group: five random letters played, shown after ----
+static char mo_txt[33]; static int mo_n, mo_tap = -1, mo_tapi, mo_wpm = 15; static uint32_t mo_tap_ms;
+static char mo_quiz[8]; static int mo_show;
+void morse_draw(int full)
+{
+	char t[80], *p;
+	if (mo_page) { cwb_draw(full); return; }
+	if (full) {
+		app_title("Morse");
+		gfx_text_c(&f_tiny, SAFE_W / 2, 286, "*: practice   Down: beacon and fox", C_DIM, C_BG);	// 1.7: "delete" whole ("del")
+		gfx_text_c(&f_tiny, SAFE_W / 2, 254, "OK: play here   #: send on air", C_DIM, C_BG);
+		gfx_text_c(&f_tiny, SAFE_W / 2, 270, "P1 P2: speed   Back: delete", C_DIM, C_BG);
+	}
+	gfx_round(CARD_X, 52, CARD_W, 190, 14, C_CARD, C_BG);
+	p = put_u(t, (uint32_t)mo_wpm, 1, ' '); put_s(p, " words a minute");
+	gfx_text_c(&f_small, SAFE_W / 2, 60, t, C_DIM, C_CARD);
+	text_fit(&f_med, 16, 92, mo_n ? mo_txt : "Type a message", mo_n ? C_TEXT : C_DIM, C_CARD, 206);
+	if (mo_n) {				// the code of the last letter, as dots and dashes
+		const char *code = morse_alnum(mo_txt[mo_n - 1]);
+		if (code) gfx_text_c(&f_big, SAFE_W / 2, 130, code, C_YELLOW, C_CARD);
+	}
+	if (mo_quiz[0]) gfx_text_c(&f_med, SAFE_W / 2, 196, mo_show ? mo_quiz : "? ? ? ? ?", mo_show ? C_GREEN : C_DIM, C_CARD);
+}
+static int morse_send(const char *s, int air)	// plays (air: keys the radio, a tone instead of the mic); 0 refused
+{
+	uint32_t dot = 1200 / (uint32_t)mo_wpm;
+	if (air) { if (!radio_ptt(1)) { ui_toast(radio_tx_why()); return 0; } delay_ms(300); }
+	for (; *s; s++) {
+		wd_feed();		// 1.5: a long text at 5 wpm takes longer than the watchdog's 4 s (Settings > Watchdog)
+		if (*s == ' ') { delay_ms(dot * 7); continue; }
+		const char *code = morse_alnum(*s);
+		if (!code) continue;
+		for (const char *c = code; *c; c++) {
+			wd_feed();
+			uint32_t len = *c == '-' ? dot * 3 : dot;
+			if (air) { c7_tone(700); delay_ms(len); c7_tone(0); delay_ms(dot); }
+			else { beep_tone(700, len); beep_tone(0, dot); }
+		}
+		if (air) delay_ms(dot * 2); else beep_tone(0, dot * 2);
+	}
+	if (air) { delay_ms(200); radio_ptt(0); } else beep_done();
+	return 1;
+}
+void morse_key(int k)
+{
+	if (mo_page) { cwb_key_in(k); return; }
+	if (k == K_DOWN || k == K_UP) { mo_tap = -1; mo_page = 1; cwb_draw(1); return; }
+	if (k >= K_0 && k <= K_9) {
+		static const char *const mt[10] = { " 0", "1", "ABC2", "DEF3", "GHI4", "JKL5", "MNO6", "PQRS7", "TUV8", "WXYZ9" };
+		int d = k - K_0, n = (int)strlen(mt[d]);
+		if (d == mo_tap && mo_tap_ms < 1000 && mo_n) { mo_tapi = (mo_tapi + 1) % n; mo_txt[mo_n - 1] = mt[d][mo_tapi]; }
+		else if (mo_n < 32) { mo_tapi = 0; mo_txt[mo_n++] = mt[d][0]; mo_txt[mo_n] = 0; }
+		mo_tap = d; mo_tap_ms = 0; morse_draw(0); return;
+	}
+	mo_tap = -1;
+	if (k == K_P1 || k == K_P2) { mo_wpm = k == K_P2 ? (mo_wpm < 30 ? mo_wpm + 1 : 30) : (mo_wpm > 5 ? mo_wpm - 1 : 5); morse_draw(0); return; }
+	if (k == K_OK && mo_n) { morse_send(mo_txt, 0); return; }
+	if (k == K_HASH && mo_n) { morse_send(mo_txt, 1); morse_draw(1); return; }
+	if (k == K_STAR) {			// practice: listen first, then * again shows them
+		if (mo_quiz[0] && !mo_show) { mo_show = 1; morse_draw(0); return; }
+		for (int i = 0; i < 5; i++) mo_quiz[i] = (char)('A' + (board_ticks() >> (3 + i * 3)) % 26);
+		mo_quiz[5] = 0; mo_show = 0; morse_draw(0);
+		char g[12]; int n = 0; for (int i = 0; i < 5; i++) { g[n++] = mo_quiz[i]; } g[n] = 0;
+		morse_send(g, 0);
+		return;
+	}
+}
+int morse_back(void) { if (!mo_n) return 0; mo_txt[--mo_n] = 0; morse_draw(0); return 1; }
+
 // Copyright (C) 2026 Manuel - EA7JRS
 // WaveX DM-32: a CW beacon, as the one of the APRS LoRa+ tracker (EA7JRS), and a fox for hunts. The second page of the
 // Morse app (Down). On this radio CW is a 700 Hz tone on FM (MCW), on the channel or VFO frequency you are on.
@@ -24,7 +120,7 @@ static uint8_t cwb_row, cwb_last_min = 255;
 static uint32_t cwb_since = 0xFFFFFFFFu, cwb_quiet, cwb_el;
 static const char *cwb_note = "";
 
-static const char *cwb_code(char c)
+const char *cwb_code(char c)
 {
 	if (c >= 'a' && c <= 'z') c = (char)(c - 32);
 	const char *code = morse_alnum(c);
@@ -147,13 +243,13 @@ static void arts_tick(uint32_t ms, int here)
 static void cwb_tick(uint32_t ms)
 {
 	if (rv.rx || rv.tx) cwb_quiet = 0; else if (cwb_quiet < 60000) cwb_quiet += ms;
-	{ static uint8_t told; if (!told && screen == S_HOME) { told = 1; if (CWB_MODE) toast(CWB_MODE == 3 ? "ARTS is on (Morse app)" : CWB_MODE == 2 ? "Fox is on (Morse app)" : "CW beacon is on (Morse app)"); } }	// 1.5: it sends by itself
-	if (CWB_MODE == 3) { arts_tick(ms, screen == S_HOME || (screen == S_APP && app_id == A_MORSE)); return; }
+	{ static uint8_t told; if (!told && ui_screen_current() == S_HOME) { told = 1; if (CWB_MODE) ui_toast(CWB_MODE == 3 ? "ARTS is on (Morse app)" : CWB_MODE == 2 ? "Fox is on (Morse app)" : "CW beacon is on (Morse app)"); } }	// 1.5: it sends by itself
+	if (CWB_MODE == 3) { arts_tick(ms, ui_screen_current() == S_HOME || (ui_is_app(A_MORSE))); return; }
 	if (!CWB_MODE) { cwb_since = 0xFFFFFFFFu; return; }
 	uint32_t every = (uint32_t)cwb_min[CWB_EVERY & 7] * 60000u;
 	if (cwb_since == 0xFFFFFFFFu) cwb_since = every > 10000 ? every - 10000 : 0;	// the first one 10 s after it is turned on
 	else if (cwb_since < every) cwb_since += ms;
-	int here = screen == S_HOME || (screen == S_APP && app_id == A_MORSE);
+	int here = ui_screen_current() == S_HOME || (ui_is_app(A_MORSE));
 	int due;
 	if (CWB_MODE == 2 && CWB_FOX) {		// its minute of every five, once
 		due = rv.minute % 5 == CWB_FOX - 1 && rv.minute != cwb_last_min;
@@ -163,7 +259,7 @@ static void cwb_tick(uint32_t ms)
 	if (!radio_duty_ok()) { cwb_note = radio_tx_why(); return; }	// 1.5 (PR #86): 50 % of 6 minutes used: it waits
 	cwb_since = 0;
 	cwb_send();
-	if (screen == S_APP && app_id == A_MORSE && mo_page) cwb_draw(0);
+	if (ui_is_app(A_MORSE) && mo_page) cwb_draw(0);
 }
 static void cwb_draw(int full)
 {
@@ -247,4 +343,14 @@ static void cwb_key_in(int k)
 		settings_dirty();
 	}
 	cwb_draw(0);
+}
+
+int morse_wpm(void) { return mo_wpm; }
+void morse_elapsed(uint32_t ms) { mo_tap_ms += ms; }
+
+void morse_tick(uint32_t ms)
+{
+	static uint32_t elapsed;
+	cwb_tick(ms);
+	if (ui_is_app(A_MORSE) && mo_page && (elapsed += ms) >= 1000) { elapsed = 0; cwb_draw(0); }
 }

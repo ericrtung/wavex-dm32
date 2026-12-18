@@ -27,7 +27,7 @@ static uint32_t sx_id_ms(void)		// the Morse ID's time: "DE " and the callsign a
 		for (; *c; c++) units += *c == '-' ? 4u : 2u;
 		units += 2;
 	}
-	return 500u + units * (1200u / (uint32_t)mo_wpm);
+	return 500u + units * (1200u / (uint32_t)morse_wpm());
 }
 static const char *sx_why(void)		// why it can't be sent here ("" it can)
 {
