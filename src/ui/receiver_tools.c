@@ -6,7 +6,24 @@
 // gives the radial you are on and the way to it, worked out from the GPS (the radio can't measure a radial: that needs
 // the 30 Hz tone and the 9960 Hz subcarrier, which its 8 kHz voice-filtered audio doesn't carry). # sends the compass
 // there (GO TO). Without a position: the ident heard on the frequency tuned, as before.
+#include "receiver_tools.h"
+#include "analog.h"
+#include "chrome.h"
+#include "fmath.h"
+#include "fonts.h"
+#include "format.h"
+#include "geo.h"
+#include "gps.h"
+#include "mini.h"
+#include "morse.h"
+#include "navigation.h"
+#include "preferences.h"
+#include "radio.h"
+#include "rf.h"
+#include "route.h"
+#include "settings.h"
 #include "vor_rec.h"
+
 #define VOR_NEAR 20
 static int16_t vor_near[VOR_NEAR];	// the nearest, nearest first
 static uint8_t vor_nn, vor_page;	// how many; 0 the list, 1 a VOR's page
@@ -46,11 +63,17 @@ static void vor_row(int i, char *a, char *b)
 	if (far) { *p++ = ')'; *p = 0; }
 	else { *p++ = ' '; *put_u(p, (uint32_t)geo_bearing_e5(la, lo, v.la, v.lo), 3, '0') = 0; }
 }
-static const char *vor_morse(char c) { return c >= 'A' && c <= 'Z' ? mo_code[c - 'A'] : c >= '0' && c <= '9' ? mo_code[26 + c - '0'] : ""; }
 static void vor_dits(int x, int y, const char *id, color_t c)	// the ident in dots and dashes
 {
 	for (; *id; id++) {
-		for (const char *m = vor_morse(*id); *m; m++) { int w = *m == '-' ? 9 : 3; gfx_fill(x, y, w, 3, c); x += w + 3; }
+		const char *mark = morse_alnum(*id);
+		if (mark) {
+			for (; *mark; mark++) {
+				int w = *mark == '-' ? 9 : 3;
+				gfx_fill(x, y, w, 3, c);
+				x += w + 3;
+			}
+		}
 		x += 8;
 	}
 }
@@ -60,13 +83,15 @@ static int vor_heard_has(const char *id)	// the ident in what the decoder wrote
 	for (const char *s = an_heard.cw; *s; s++) { int k = 0; while (k < n && s[k] == id[k]) k++; if (k == n) return 1; }
 	return 0;
 }
-static void vor_list_draw(int sel)
+static void vor_list_draw(ui_list_t *list, int sel)
 {
-	list_set(&active_list, vor_nn, sel, vor_row); active_list.small = 1;
-	list_draw(&active_list, "VOR", "");
-	gfx_fill(0, LIST_Y + list_visible(&active_list) * list_row_height(&active_list) + 4, SAFE_W, SAFE_H - (LIST_Y + list_visible(&active_list) * list_row_height(&active_list) + 4), C_BG);
-	gfx_text_c(&f_tiny, SAFE_W / 2, LIST_Y + list_visible(&active_list) * list_row_height(&active_list) + 8, "OK: tune it and read its ident", C_DIM, C_BG);
-	gfx_text_c(&f_tiny, SAFE_W / 2, LIST_Y + list_visible(&active_list) * list_row_height(&active_list) + 24, "( ): beyond the radio horizon", C_DIM, C_BG);
+	list_set(list, vor_nn, sel, vor_row);
+	list->small = 1;
+	list_draw(list, "VOR", "");
+	int end = LIST_Y + list_visible(list) * list_row_height(list);
+	gfx_fill(0, end + 4, SAFE_W, SAFE_H - (end + 4), C_BG);
+	gfx_text_c(&f_tiny, SAFE_W / 2, end + 8, "OK: tune it and read its ident", C_DIM, C_BG);
+	gfx_text_c(&f_tiny, SAFE_W / 2, end + 24, "( ): beyond the radio horizon", C_DIM, C_BG);
 }
 static void vor_page_draw(int full)
 {
@@ -116,15 +141,23 @@ static void vor_page_draw(int full)
 		gfx_text(&f_tiny, 16, 214, t, (int)(m / 1000) > hk ? C_ORANGE : C_DIM, C_CARD);
 	}
 }
-static void vor_draw(int full)
+void vor_draw(ui_list_t *list)
 {
-	if (!full) {				// every 300 ms
-		if (vor_page) vor_page_draw(0);
-		else if (gps.fix && (gps.lat_e5 - vor_at_la > 2000 || vor_at_la - gps.lat_e5 > 2000 || gps.lon_e5 - vor_at_lo > 2000 || vor_at_lo - gps.lon_e5 > 2000)) { int sel = active_list.selected; vor_find(); vor_list_draw(sel < vor_nn ? sel : 0); }	// moved 2 km: the list again
-		return;
-	}
 	if (vor_page) { vor_page_draw(1); return; }
-	vor_list_draw(active_list.selected < vor_nn ? active_list.selected : 0);
+	vor_list_draw(list, list->selected < vor_nn ? list->selected : 0);
+}
+void vor_tick(ui_list_t *list, uint32_t ms)
+{
+	static uint32_t refresh_ms;
+	if ((refresh_ms += ms) < 300) return;
+	refresh_ms = 0;
+	if (vor_page) vor_page_draw(0);
+	else if (gps.fix && (gps.lat_e5 - vor_at_la > 2000 || vor_at_la - gps.lat_e5 > 2000 ||
+	                     gps.lon_e5 - vor_at_lo > 2000 || vor_at_lo - gps.lon_e5 > 2000)) {
+		int sel = list->selected;
+		vor_find();
+		vor_list_draw(list, sel < vor_nn ? sel : 0);
+	}
 }
 static void vor_tune(int i)
 {
@@ -134,34 +167,86 @@ static void vor_tune(int i)
 	an_clear();
 	vor_page_draw(1);
 }
-static void vor_open(void)		// the list; straight to a VOR's page when the radio is already on one near you
+void vor_open(void)		// the list; straight to a VOR's page when the radio is already on one near you
 {
 	an_clear(); radio_decoders(DEC_SIG);
 	vor_find(); vor_page = 0; vor_sel = -1;
 	if (!vor_nn) { vor_page = 1; return; }
 	for (int k = 0; k < vor_nn; k++) { vor_t v; vor_get(vor_near[k], &v); if (v.hz == rv.hz) { vor_sel = vor_near[k]; vor_page = 1; return; } }
 }
-static int vor_back(void)		// Back on a VOR's page: the list (1); on the list: leave (0)
+int vor_back(ui_list_t *list)		// Back on a VOR's page: the list (1); on the list: leave (0)
 {
 	if (!vor_page || !vor_nn) return 0;
 	int sel = 0;
 	for (int k = 0; k < vor_nn; k++) if (vor_near[k] == vor_sel) sel = k;
-	vor_page = 0; vor_list_draw(sel);
+	vor_page = 0; vor_list_draw(list, sel);
 	return 1;
 }
-static void vor_key(int k)
+void vor_leave(void) { radio_decoders(0); }
+
+void vor_key(ui_list_t *list, int k)
 {
 	if (!vor_page) {
-		if (k == K_OK && vor_nn) { vor_tune(vor_near[active_list.selected]); return; }
-		list_key(&active_list, k);
+		if (k == K_OK && vor_nn) { vor_tune(vor_near[list->selected]); return; }
+		list_key(list, k);
 		return;
 	}
 	if (vor_sel < 0) return;
 	if ((k == K_UP || k == K_DOWN) && vor_nn) {
 		int at = 0; for (int i = 0; i < vor_nn; i++) if (vor_near[i] == vor_sel) at = i;
-		at = (at + (k == K_DOWN ? 1 : vor_nn - 1)) % vor_nn; active_list.selected = at;
+		at = (at + (k == K_DOWN ? 1 : vor_nn - 1)) % vor_nn; list->selected = at;
 		vor_tune(vor_near[at]);
 	}
 	else if (k == K_OK) vor_tune(vor_sel);
-	else if (k == K_HASH) { vor_t v; vor_get(vor_sel, &v); radio_decoders(0); nav_goto(2, v.id, v.la, v.lo); }
+	else if (k == K_HASH) { vor_t v; vor_get(vor_sel, &v); vor_leave(); nav_goto(2, v.id, v.la, v.lo); }
+}
+
+static struct {
+	uint32_t last, same, refresh_ms;
+} counter;
+
+static void fcount_render(int full)
+{
+	char t[80], *p;
+	if (full) {
+		app_title("Freq counter");
+		gfx_text_c(&f_tiny, SAFE_W / 2, 262, "Key up a radio close to this one", C_DIM, C_BG);
+		gfx_text_c(&f_tiny, SAFE_W / 2, 278, "Experimental: OK tunes to it", C_DIM, C_BG);
+		gfx_round(CARD_X, 70, CARD_W, 120, 14, C_CARD, C_BG);
+	}
+	uint32_t raw0d = 0, raw0e = 0; int v = rf_counter_read(&raw0d, &raw0e);
+	if (v > 0 && (uint32_t)v == counter.last) counter.same++; else counter.same = 0;
+	if (v > 0) counter.last = (uint32_t)v;
+	if (counter.last) { p = put_freq(t, counter.last * 10u, 4); put_s(p, " MHz"); } else put_s(t, "Listening...");
+	gfx_text_box(&f_big, CARD_X + 6, 96, CARD_W - 12, 40, (CARD_W - 12 - gfx_text_w(&f_big, t)) / 2, 4, t, counter.same >= 2 ? C_GREEN : C_DIM, C_CARD);
+	p = put_s(t, "0D "); for (int i = 12; i >= 0; i -= 4) *p++ = "0123456789ABCDEF"[(raw0d >> i) & 15];
+	p = put_s(p, "  0E "); for (int i = 12; i >= 0; i -= 4) *p++ = "0123456789ABCDEF"[(raw0e >> i) & 15]; *p = 0;
+	gfx_text_box(&f_tiny, CARD_X + 6, 156, CARD_W - 12, 20, (CARD_W - 12 - gfx_text_w(&f_tiny, t)) / 2, 4, t, C_DIM, C_CARD);
+}
+
+void fcount_open(void)
+{
+	counter.last = 0;
+	counter.same = 0;
+	rf_counter(1);
+}
+
+void fcount_draw(void) { fcount_render(1); }
+void fcount_leave(void) { rf_counter(0); }
+
+void fcount_tick(uint32_t ms)
+{
+	if ((counter.refresh_ms += ms) < 250) return;
+	counter.refresh_ms = 0;
+	fcount_render(0);
+}
+
+void fcount_key(int key)
+{
+	if (key != K_OK || !counter.last) return;
+	int was = vfo_clean();
+	fcount_leave();
+	radio_vfo(counter.last * 10u);
+	ui_open_home();
+	vfo_clean_note(was);
 }

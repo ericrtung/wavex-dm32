@@ -765,9 +765,6 @@ static void cwb_draw(int full); static void cwb_key_in(int k); static uint8_t mo
 // * a practice group: five random letters played, shown after ----
 static char mo_txt[33]; static int mo_n, mo_tap = -1, mo_tapi, mo_wpm = 15; static uint32_t mo_tap_ms;
 static char mo_quiz[8]; static int mo_show;
-static const char *const mo_code[36] = { ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---", "-.-",
-	".-..", "--", "-.", "---", ".--.", "--.-", ".-.", "...", "-", "..-", "...-", ".--", "-..-", "-.--", "--..",
-	"-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----." };
 static void morse_draw(int full)
 {
 	char t[80], *p;
@@ -783,8 +780,8 @@ static void morse_draw(int full)
 	gfx_text_c(&f_small, SAFE_W / 2, 60, t, C_DIM, C_CARD);
 	text_fit(&f_med, 16, 92, mo_n ? mo_txt : "Type a message", mo_n ? C_TEXT : C_DIM, C_CARD, 206);
 	if (mo_n) {				// the code of the last letter, as dots and dashes
-		char c = mo_txt[mo_n - 1]; int k = c >= 'A' && c <= 'Z' ? c - 'A' : c >= '0' && c <= '9' ? 26 + c - '0' : -1;
-		if (k >= 0) gfx_text_c(&f_big, SAFE_W / 2, 130, mo_code[k], C_YELLOW, C_CARD);
+		const char *code = morse_alnum(mo_txt[mo_n - 1]);
+		if (code) gfx_text_c(&f_big, SAFE_W / 2, 130, code, C_YELLOW, C_CARD);
 	}
 	if (mo_quiz[0]) gfx_text_c(&f_med, SAFE_W / 2, 196, mo_show ? mo_quiz : "? ? ? ? ?", mo_show ? C_GREEN : C_DIM, C_CARD);
 }
@@ -795,9 +792,9 @@ static int morse_send(const char *s, int air)	// plays (air: keys the radio, a t
 	for (; *s; s++) {
 		wd_feed();		// 1.5: a long text at 5 wpm takes longer than the watchdog's 4 s (Settings > Watchdog)
 		if (*s == ' ') { delay_ms(dot * 7); continue; }
-		int k = *s >= 'A' && *s <= 'Z' ? *s - 'A' : *s >= '0' && *s <= '9' ? 26 + *s - '0' : -1;
-		if (k < 0) continue;
-		for (const char *c = mo_code[k]; *c; c++) {
+		const char *code = morse_alnum(*s);
+		if (!code) continue;
+		for (const char *c = code; *c; c++) {
 			wd_feed();
 			uint32_t len = *c == '-' ? dot * 3 : dot;
 			if (air) { c7_tone(700); delay_ms(len); c7_tone(0); delay_ms(dot); }

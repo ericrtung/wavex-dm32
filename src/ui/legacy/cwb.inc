@@ -27,8 +27,8 @@ static const char *cwb_note = "";
 static const char *cwb_code(char c)
 {
 	if (c >= 'a' && c <= 'z') c = (char)(c - 32);
-	if (c >= 'A' && c <= 'Z') return mo_code[c - 'A'];
-	if (c >= '0' && c <= '9') return mo_code[26 + c - '0'];
+	const char *code = morse_alnum(c);
+	if (code) return code;
 	switch (c) { case '/': return "-..-."; case '.': return ".-.-.-"; case ',': return "--..--"; case '?': return "..--..";
 		case '=': return "-...-"; case '-': return "-....-"; case '+': return ".-.-."; }
 	return 0;

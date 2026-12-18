@@ -20,6 +20,7 @@
 #include "pc_progress.h"
 #include "pin.h"
 #include "preferences.h"
+#include "receiver_tools.h"
 #include "settings_view.h"
 #include "overlay.h"
 #include "launcher.h"
@@ -101,7 +102,6 @@ static uint32_t skip_ms = 999999;	// 1.3: since * locked a channel out of the sc
 static uint32_t ne_seed;		// Quick settings: the first digit typed on the channel's Talk group row (PR #153)
 static int nument_want;		// 1.1: open the number entry (1 offset, 2 talk group) on the next tick
 static void toast(const char *s);
-int vfo_clean(void); static void vfo_clean_note(int was);
 // What the LED's All setting shows (led.h): bit 1 an emergency (yours, one received until a key, a weather alert), bit 2
 // something unread (an APRS message, a text, a page: until its app is opened)
 static uint8_t led_unread, led_emerg_rx;	// led_unread: 1 APRS, 2 text, 4 page, 8 a missed private call (1.6)
@@ -1045,8 +1045,6 @@ static void app_draw(void)
 	case A_CONTACTS: contacts_draw(); return;
 	case A_CHEDIT: ched_draw(); return;
 	case A_FIND: find_draw(); return;
-	case A_VOR: vor_draw(1); return;
-	case A_FCOUNT: fcount_draw(1); return;
 	case A_TRACKAPP: trackapp_draw(); return;
 	case A_WXALERT: wxalert_draw(); return;
 	case A_NUMENT: nument_draw(); return;
@@ -1086,7 +1084,7 @@ void open_app(ui_app_t id)
 	if (id == A_RECENT) { list_set(&active_list, recent_n, 0, recent_row); active_list.small = 1; }
 	if (id == A_FIND) find_open();
 	if (id == A_VOR) vor_open();
-	if (id == A_FCOUNT) { fc_last = 0; fc_same = 0; rf_counter(1); }
+	if (id == A_FCOUNT) fcount_open();
 	app_draw();
 }
 
@@ -1150,9 +1148,14 @@ static void app_key(int k)
 	}
 	if (app_id == A_NUMENT) { nument_key(k); return; }
 	if (k == K_BACK && app_id == A_FIND && find_back()) return;
-	if (k == K_BACK && app_id == A_VOR && vor_back()) return;
+	if (k == K_BACK && app_id == A_VOR && vor_back(&active_list)) return;
 	if (k == K_BACK && app_id == A_WEATHER && weather_back()) return;
-	if (k == K_BACK && (app_id == A_FIND || app_id == A_VOR || app_id == A_FCOUNT || app_id == A_TRACKAPP)) { if (app_id == A_VOR) radio_decoders(0); if (app_id == A_FCOUNT) rf_counter(0); open_app(A_TOOLS); return; }
+	if (k == K_BACK && (app_id == A_FIND || app_id == A_VOR || app_id == A_FCOUNT || app_id == A_TRACKAPP)) {
+		if (app_id == A_VOR) vor_leave();
+		if (app_id == A_FCOUNT) fcount_leave();
+		open_app(A_TOOLS);
+		return;
+	}
 	if (k == K_SK2 && !(app_id == A_GAME && games_playing())) { sk2_action(); return; }
 	if (k == K_BACK && app_id == A_GAME && games_back()) return;
 	if (k == K_BACK && app_id == A_FM && fm_back()) return;
@@ -1256,8 +1259,6 @@ static void app_key(int k)
 	case A_NET: net_key(k); return;
 	case A_FIND: find_key(k); return;
 	case A_TRACKAPP: trackapp_key(k); return;
-	case A_FCOUNT: if (k == K_OK && fc_last) { int was = vfo_clean(); rf_counter(0); radio_vfo(fc_last * 10u); screen = S_HOME; home_draw(); vfo_clean_note(was); } return;
-	case A_VOR: vor_key(k); return;
 	case A_CB:
 		list_key(&active_list, k);
 		cb_i = active_list.selected;
@@ -1562,7 +1563,7 @@ int vfo_clean(void)		// what was on: 1 an offset, 2 a tone or code
 	radio_set_offset(0); radio_set_tone(0); radio_set_rtone(0);	// (a satellite's split and tone are not in the rows)
 	return was;
 }
-static void vfo_clean_note(int was)	// said once the screen is drawn
+void vfo_clean_note(int was)		// said once the screen is drawn
 {
 	if (was) toast(was == 3 ? "Offset and tone turned off" : was == 1 ? "Offset turned off" : "Tone turned off");
 }
@@ -1824,9 +1825,9 @@ void ui_tick_input_and_inbox(uint32_t ms)
 void ui_tick_activity(uint32_t ms)
 {
 	dmrchk_tick(ms, ui_is_app(A_DMRCHK) && !active_toast.remaining_ms);
-	{ static uint32_t fc_t, vr_t; if (screen == S_APP && app_id == A_FCOUNT && (fc_t += ms) >= 250) { fc_t = 0; fcount_draw(0); }
-	  if (screen == S_APP && app_id == A_VOR && (vr_t += ms) >= 300) { vr_t = 0; vor_draw(0); }
-	  { static uint32_t tk_t, tk_n; if (screen == S_APP && app_id == A_TRACKAPP && !active_toast.remaining_ms && (tk_t += ms) >= 1000) { tk_t = 0; if (track_points() != tk_n) { tk_n = track_points(); trackapp_draw(); } } } }
+	if (ui_is_app(A_FCOUNT)) fcount_tick(ms);
+	if (ui_is_app(A_VOR)) vor_tick(&active_list, ms);
+	{ static uint32_t tk_t, tk_n; if (screen == S_APP && app_id == A_TRACKAPP && !active_toast.remaining_ms && (tk_t += ms) >= 1000) { tk_t = 0; if (track_points() != tk_n) { tk_n = track_points(); trackapp_draw(); } } }
 	// 1.1.2: unlocking works on every screen (auto-lock can lock in a menu, where only Home took the hold: issue #54)
 	if (raw_key == K_BACK && (screen == S_HOME || key_lock) && !lock_fired && (raw_ms += ms) >= 1500) {
 		lock_fired = 1; key_lock = !key_lock;

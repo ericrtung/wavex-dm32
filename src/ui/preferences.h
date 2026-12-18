@@ -63,4 +63,5 @@ void settings_apply(int row);
 void settings_restore(void);
 
 int vfo_clean(void);
+void vfo_clean_note(int was);
 void sleep11_set(int value);

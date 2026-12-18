@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ---- WaveX DM-32 1.1: key actions and long presses, the channel editor, Find, your zones on the radio, the
-// weather alert screen, the sleep timer, the satellite pass alarm, Tools > GPS track, Freq counter and VOR ident.
+// weather alert screen, the sleep timer, the satellite pass alarm, and Tools > GPS track.
 // Included by the UI shell before app dispatch.
 
 static int light_home; static void home_live(void); static void ched_draw(void);
@@ -310,25 +310,6 @@ static void trackapp_key(int k)
 	if (k == K_OK) { ui_setting(SET_TRACK)->v = track_every() ? 0 : (ui_setting(SET_TRACK)->v ? ui_setting(SET_TRACK)->v : 2); if (!track_every() && !ui_setting(SET_TRACK)->v) ui_setting(SET_TRACK)->v = 2; settings_apply(SET_TRACK); trackapp_draw(); return; }
 	if (k == K_STAR) { if (tr_clear_ms < 2000) { track_clear(); toast("Track cleared"); trackapp_draw(); tr_clear_ms = 999999; } else { tr_clear_ms = 0; toast("Press * again to clear"); } }
 }
-
-// ---- Tools > Freq counter (experimental): the receiver chip's own counter finds a strong nearby transmitter ----
-static uint32_t fc_last, fc_same;
-static void fcount_draw(int full)
-{
-	char t[80], *p;
-	if (full) { app_title("Freq counter"); gfx_text_c(&f_tiny, SAFE_W / 2, 262, "Key up a radio close to this one", C_DIM, C_BG); gfx_text_c(&f_tiny, SAFE_W / 2, 278, "Experimental: OK tunes to it", C_DIM, C_BG); }
-	if (full) gfx_round(CARD_X, 70, CARD_W, 120, 14, C_CARD, C_BG);	// 1.5: the card once, the figures in panels (issue #74)
-	uint32_t raw0d = 0, raw0e = 0; int v = rf_counter_read(&raw0d, &raw0e);
-	if (v > 0 && (uint32_t)v == fc_last) fc_same++; else fc_same = 0;
-	if (v > 0) fc_last = (uint32_t)v;
-	if (fc_last) { p = put_freq(t, fc_last * 10u, 4); put_s(p, " MHz"); } else put_s(t, "Listening...");
-	gfx_text_box(&f_big, CARD_X + 6, 96, CARD_W - 12, 40, (CARD_W - 12 - gfx_text_w(&f_big, t)) / 2, 4, t, fc_same >= 2 ? C_GREEN : C_DIM, C_CARD);
-	p = put_s(t, "0D "); for (int i = 12; i >= 0; i -= 4) *p++ = "0123456789ABCDEF"[(raw0d >> i) & 15];
-	p = put_s(p, "  0E "); for (int i = 12; i >= 0; i -= 4) *p++ = "0123456789ABCDEF"[(raw0e >> i) & 15]; *p = 0;
-	gfx_text_box(&f_tiny, CARD_X + 6, 156, CARD_W - 12, 20, (CARD_W - 12 - gfx_text_w(&f_tiny, t)) / 2, 4, t, C_DIM, C_CARD);
-}
-
-#include "vor.inc"	// Tools > VOR
 
 // ---- 1.1: typing a custom repeater offset (kHz, # for + / -) or a custom DMR talk group, from Settings ----
 // (1.3: the UTC offset; 1.5.1 (GitHub #111): kind 4, the APRS frequency, six digits, 144630 = 144.630 MHz)
