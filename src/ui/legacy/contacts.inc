@@ -44,13 +44,6 @@ enum { CF_NAME, CF_ID, CF_TYPE, CF_N };
 static int ct_ed_i, ct_typing; static contact_t ct_c; static char ct_buf[16];
 
 static uint32_t ct_last_caller(void) { for (int i = 0; i < recent_n; i++) if (recent[i].src) return recent[i].src; return 0; }
-static char *put_who(char *p, uint32_t id)	// a contact's name, else the callsign from the ID database, else the ID
-{
-	contact_t c; char call[8], name[16];
-	if (contacts_find(id, &c) >= 0 && c.name[0]) return put_s(p, c.name);
-	if (iddb_count() && iddb_find(id, call, name)) return put_s(p, call);
-	return put_u(p, id, 1, ' ');
-}
 static int ct_rows(void)		// the page's length (and which of DMR's extra rows it has)
 {
 	if (ct_tab == CT_RXL) return CH_RXG;

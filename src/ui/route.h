@@ -10,6 +10,8 @@ typedef enum { A_P25, A_SCOPE, A_SCAN, A_CONTACTS, A_ZONES, A_CHANNELS, A_RECENT
 
 void open_app(ui_app_t app);
 void ui_switch_app_view(ui_app_t app);
+void ui_enter_app_view(ui_app_t app);
+void ui_leave_app(void);
 void ui_open_home(void);
 void ui_open_apps(void);
 void ui_open_settings(void);

@@ -181,3 +181,11 @@ uint32_t ui_parse_mhz(const char *b)	// "14652" -> 146.520 MHz; "*" is the decim
 }
 
 char *put_hex3(char *p, int v) { static const char hx[] = "0123456789ABCDEF"; *p++ = hx[(v >> 8) & 15]; *p++ = hx[(v >> 4) & 15]; *p++ = hx[v & 15]; *p = 0; return p; }
+
+char *put_who(char *p, uint32_t id)	// a contact's name, else the callsign from the ID database, else the ID
+{
+	contact_t c; char call[8], name[16];
+	if (contacts_find(id, &c) >= 0 && c.name[0]) return put_s(p, c.name);
+	if (iddb_count() && iddb_find(id, call, name)) return put_s(p, call);
+	return put_u(p, id, 1, ' ');
+}

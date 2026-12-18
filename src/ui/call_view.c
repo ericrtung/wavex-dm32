@@ -1,4 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "call_view.h"
+#include "board.h"
+#include "boot.h"
+#include "chrome.h"
+#include "contacts.h"
+#include "dmr.h"
+#include "draw.h"
+#include "fm.h"
+#include "fonts.h"
+#include "format.h"
+#include "gfx.h"
+#include "icons.h"
+#include "iddb.h"
+#include "mini.h"
+#include "overlay.h"
+#include "preferences.h"
+#include "radio.h"
+#include "rf.h"
+#include "route.h"
+#include "settings.h"
+#include "ui.h"
+#include "voice.h"
+
 // WaveX DM-32: the Call app. A phone-style private DMR call to another WaveX radio by its DMR ID:
 // a keypad to type the number, Recents, a ringing screen on both sides and an in-call screen with a timer.
 // The ring, answer, decline and end go as short private DMR texts ("#WXC R/A/D/E"); 1.7 (GitHub #161): only the first
@@ -214,7 +237,7 @@ static void cl_call_draw(void)
 	cl_status();
 	cl_bar();
 }
-static void call_open(void);
+void call_open(void);
 static void call_draw(void)
 {
 	if (in_call() || cl_state == CL_END) cl_call_draw();
@@ -228,7 +251,7 @@ static void cl_send(char kind)		// busy transmitting: it goes when the transmiss
 {
 	if (rv.tx) { cl_pend = kind; return; }
 	cl_pend = 0;
-	if (!radio_call_signal(cl_peer, kind)) toast(radio_tx_why());
+	if (!radio_call_signal(cl_peer, kind)) ui_toast(radio_tx_why());
 }
 static void cl_finish(const char *why, int kind_rec)
 {
@@ -236,7 +259,7 @@ static void cl_finish(const char *why, int kind_rec)
 	radio_call_target(0);
 	if (cl_mute) { cl_mute = 0; rf_mute(0); }
 	cl_state = CL_END; cl_why = why; cl_ms = 0;
-	if (screen == S_APP && app_id == A_CALL) cl_call_draw();
+	if (ui_is_app(A_CALL)) cl_call_draw();
 }
 // Opening the app sets the radio up for calls: the call channel (Settings > DMR > Call channel), DMR, color code 1,
 // timeslot 1. Leaving it puts back whatever the radio was on. Nothing is saved: a restart comes back as before
@@ -263,18 +286,18 @@ static void cl_untune(void)
 	ui_setting(SET_MODE)->v = (uint8_t)cl_old_mode; ui_setting(SET_CC)->v = (uint8_t)cl_old_cc; ui_setting(SET_TS)->v = (uint8_t)cl_old_ts;
 	cl_tuned = 0;
 }
-static void cl_leave(void) { cl_pend = 0; cl_untune(); app_leave(); }	// (nothing left to send after leaving)
+static void cl_leave(void) { cl_pend = 0; cl_untune(); ui_leave_app(); }	// (nothing left to send after leaving)
 static int cl_dmr_on(void)		// the radio ready for a call
 {
-	if (!saved.dmr_id) { toast("Set your DMR ID (Contacts)"); return 0; }
+	if (!saved.dmr_id) { ui_toast("Set your DMR ID (Contacts)"); return 0; }
 	if (!radio_call_ready()) cl_tune();
 	return 1;
 }
 static void call_tg11(uint32_t tg)	// 1.1: the DMR VFO on any talk group (kept as Settings > Talkgroup = Custom)
 {
 	if (radio_chan_dmr()) {		// (bug 29) on a DMR channel, the channel stays: the talk group is called on it
-		radio_chan_tg(tg); cl_num = 0; screen = S_HOME; home_draw();
-		{ char t[80], *p = put_s(t, "Talk group "); p = put_u(p, tg, 1, ' '); put_s(p, "\non this channel"); toast(t); }
+		radio_chan_tg(tg); cl_num = 0; ui_open_home();
+		{ char t[80], *p = put_s(t, "Talk group "); p = put_u(p, tg, 1, ' '); put_s(p, "\non this channel"); ui_toast(t); }
 		return;
 	}
 	memcpy(&saved.x[130], &tg, 4);
@@ -282,13 +305,13 @@ static void call_tg11(uint32_t tg)	// 1.1: the DMR VFO on any talk group (kept a
 	saved.v[SET_TG] = TG_CUSTOM; saved.v[SET_MODE] = 1; settings_dirty();
 	if (!radio_is_vfo()) { vfo_clean(); radio_toggle_vfo(); }	// (1.3: the VFO comes up clean)
 	radio_set_dmr(1, ui_setting(SET_CC)->v, ui_setting(SET_TS)->v + 1, tg);
-	cl_num = 0; screen = S_HOME; home_draw();
-	{ char t[80], *p = put_s(t, "Talk group "); put_u(p, tg, 1, ' '); toast(t); }
+	cl_num = 0; ui_open_home();
+	{ char t[80], *p = put_s(t, "Talk group "); put_u(p, tg, 1, ' '); ui_toast(t); }
 }
 static void cl_dial(uint32_t id)
 {
-	if (!id) { toast("Type their DMR ID"); return; }
-	if (id == saved.dmr_id) { toast("That's your own ID"); return; }
+	if (!id) { ui_toast("Type their DMR ID"); return; }
+	if (id == saved.dmr_id) { ui_toast("That's your own ID"); return; }
 	if (!cl_dmr_on()) return;
 	cl_peer = id; cl_state = CL_OUT; cl_ms = 0; cl_rings = 0; cl_ring_at = 0; cl_ring_ms = 0;
 	radio_call_target(id);
@@ -301,14 +324,14 @@ static void ring_sound(int out)
 	beep_tone(1046, 140); beep_tone(0, 50); beep_tone(1318, 140); beep_tone(0, 50); beep_tone(1046, 140); beep_tone(0, 50); beep_tone(1318, 140);
 	beep_done();
 }
-static void call_open(void)
+void call_open(void)
 {
 	if (cl_state == CL_END) cl_state = CL_DIAL;
 	if (!in_call() && saved.dmr_id) cl_tune();
 	cl_hl = -1;
 	call_draw();
 }
-static void call_key(int k)
+void call_key(int k)
 {
 	if (cl_state == CL_IN) {
 		if (k == K_OK) { cl_dmr_on(); radio_call_target(cl_peer); cl_send('A'); cl_state = CL_TALK; cl_ms = 0; cl_call_draw(); }
@@ -320,7 +343,7 @@ static void call_key(int k)
 		else if (k == K_P1) { cl_mute = !cl_mute; rf_mute(cl_mute); cl_bar(); }
 		else if (k == K_P2 && cl_state == CL_TALK) {	// hands-free talk
 			if (rv.tx) { radio_ptt(0); cl_hf = 0; }
-			else if (!radio_ptt(1)) toast(radio_tx_why());
+			else if (!radio_ptt(1)) ui_toast(radio_tx_why());
 			else cl_hf = 1;			// (call_tick lights the button and says "Talking" when rv.tx changes)
 		}
 		return;
@@ -333,15 +356,15 @@ static void call_key(int k)
 		uint32_t tg = cl_num; cl_untune(); call_tg11(tg); return;
 	}
 	if (!cl_tab && k == K_P2 && cl_num) {			// 1.6 (GitHub bug 44): a standard DMR private call to the ID typed
-		if (cl_num == saved.dmr_id) { toast("That's your own ID"); return; }
+		if (cl_num == saved.dmr_id) { ui_toast("That's your own ID"); return; }
 		cl_untune();
-		if (!radio_dmr_in_use()) { toast("Private call: be on a DMR\nchannel or the VFO in DMR"); return; }
-		uint32_t id = cl_num; radio_chan_call(id, 0); cl_recent(id, 0, 0); cl_num = 0; screen = S_HOME; home_draw();
-		{ char w[80], *q = put_s(w, "Private call to "); q = put_caller(q, id, 0); put_s(q, "\nPTT to talk"); toast(w); }
+		if (!radio_dmr_in_use()) { ui_toast("Private call: be on a DMR\nchannel or the VFO in DMR"); return; }
+		uint32_t id = cl_num; radio_chan_call(id, 0); cl_recent(id, 0, 0); cl_num = 0; ui_open_home();
+		{ char w[80], *q = put_s(w, "Private call to "); q = put_caller(q, id, 0); put_s(q, "\nPTT to talk"); ui_toast(w); }
 		return;
 	}
 	if (!cl_tab && k == K_P2) {				// redial: the last call's number
-		if (!cl_nrec) { toast("No calls yet"); return; }
+		if (!cl_nrec) { ui_toast("No calls yet"); return; }
 		cl_num = cl_rec[cl_nrec - 1].id; cl_dial(cl_num); return;
 	}
 	// P1: Keypad -> Recents -> Contacts -> Keypad; P2 back to the keypad
@@ -369,7 +392,7 @@ static void call_key(int k)
 		return;
 	}
 	if (k >= K_0 && k <= K_9) {
-		if (cl_num * 10 + (uint32_t)(k - K_0) > CT_ID_MAX) { toast("DMR IDs go up to 16777215"); return; }	// (24 bits)
+		if (cl_num * 10 + (uint32_t)(k - K_0) > CT_ID_MAX) { ui_toast("DMR IDs go up to 16777215"); return; }	// (24 bits)
 		cl_num = cl_num * 10 + (uint32_t)(k - K_0);
 		int i = k == K_0 ? 10 : k - K_1;
 		int old = cl_hl; cl_hl = i; cl_hl_ms = 0; if (old >= 0) kp_button(old); kp_button(i);
@@ -377,25 +400,25 @@ static void call_key(int k)
 		return;
 	}
 	if (k == K_STAR || k == K_HASH) {		// * radio check, # call alert, to the number typed
-		if (!cl_num) { toast(k == K_STAR ? "Type an ID, then * to check it" : "Type an ID, then # to alert it"); return; }
+		if (!cl_num) { ui_toast(k == K_STAR ? "Type an ID, then * to check it" : "Type an ID, then # to alert it"); return; }
 		if (!cl_dmr_on()) return;
-		if (!radio_call_signal(cl_num, k == K_STAR ? 'P' : 'L')) { toast(radio_tx_why()); return; }
-		if (k == K_STAR) { cl_check_id = cl_num; cl_check_ms = 0; toast("Radio check sent"); } else toast("Call alert sent");
+		if (!radio_call_signal(cl_num, k == K_STAR ? 'P' : 'L')) { ui_toast(radio_tx_why()); return; }
+		if (k == K_STAR) { cl_check_id = cl_num; cl_check_ms = 0; ui_toast("Radio check sent"); } else ui_toast("Call alert sent");
 		return;
 	}
 	if (k == K_BACK) { if (cl_num) { cl_num /= 10; cl_number(); bar_pill(B_BACK, cl_num ? "Delete" : "Exit", 0); bar_pill(B_P1, cl_num ? "Group" : "Recent", 0); bar_pill(B_P2, cl_num ? "Private" : "Redial", 0); } else cl_leave(); return; }
 	if (k == K_OK) { cl_dial(cl_num); return; }
 }
 // every tick (wherever the radio is): the other radio's signals, the rings, the timer
-static void call_tick(uint32_t ms)
+void call_tick(uint32_t ms)
 {
-	int here = screen == S_APP && app_id == A_CALL;
+	int here = ui_is_app(A_CALL);
 	if (cl_hl_ms < 1000) { cl_hl_ms += ms; if (cl_hl_ms >= 150 && cl_hl >= 0 && here && !cl_tab && cl_state == CL_DIAL) { int o = cl_hl; cl_hl = -1; kp_button(o); } }
 	if (cl_pend && !rv.tx) cl_send((char)cl_pend);
 	// 1.5: hands-free talk (P2) ends by itself after 3 minutes when Settings has no TX limit (the PTT latch needs one
 	// too); with a limit, the radio's own timeout ends it
 	if (!rv.tx) cl_hf = 0;
-	else if (cl_hf && !tot_s[ui_setting(SET_TOT)->v] && radio_tx_seconds() >= 180) { radio_ptt(0); cl_hf = 0; toast("Hands-free talk ended (3 min)"); }
+	else if (cl_hf && !tot_s[ui_setting(SET_TOT)->v] && radio_tx_seconds() >= 180) { radio_ptt(0); cl_hf = 0; ui_toast("Hands-free talk ended (3 min)"); }
 	{	// 1.5 (GitHub #75): the standard ones (dmr.c csbk_rx): a call alert and our check's answer as WaveX's own below
 		static uint32_t ev_seq;
 		if (dmr_ev.seq != ev_seq) {
@@ -404,9 +427,9 @@ static void call_tick(uint32_t ms)
 			int on = ui_setting(SET_DREPLY)->v == 0;
 			switch (dmr_ev.kind) {
 			case 'L': case 'Q': dmr_sig.src = from; dmr_sig.dst = saved.dmr_id; dmr_sig.kind = dmr_ev.kind; dmr_sig.seq++; break;
-			case 'K': q = put_caller(w, from, 0); put_s(q, " got the call alert"); toast(w); break;
+			case 'K': q = put_caller(w, from, 0); put_s(q, " got the call alert"); ui_toast(w); break;
 			case 'C': case 'P':			// answered by itself (DMR replies on), else what would answer it
-				if (!on) { q = put_caller(w, from, 0); put_s(q, dmr_ev.kind == 'C' ? ": private call\nDMR replies: On answers it" : ": radio check\nDMR replies: On answers it"); toast(w); }
+				if (!on) { q = put_caller(w, from, 0); put_s(q, dmr_ev.kind == 'C' ? ": private call\nDMR replies: On answers it" : ": radio check\nDMR replies: On answers it"); ui_toast(w); }
 				break;
 			}
 		}
@@ -419,18 +442,18 @@ static void call_tick(uint32_t ms)
 			case 'R':
 				if (cl_state == CL_IN && from == cl_peer) cl_ring_at = 0;		// still ringing: keep ringing
 				else if (in_call() && from != cl_peer) { uint32_t p = cl_peer; cl_peer = from; radio_call_signal(from, 'D'); cl_peer = p; }	// busy
-				else if (!in_call() && screen != S_PIN) {
-					if (screen == S_APP) { radio_decoders(0); if (app_id == A_SCOPE || app_id == A_HUNT) scope_stop(); if (app_id == A_TEXT) radio_text_listen(0); }
+				else if (!in_call() && ui_screen_current() != S_PIN) {
+					ui_prepare_call_interrupt();
 					cl_peer = from; cl_state = CL_IN; cl_ms = 0; cl_ring_at = 0; cl_ring_ms = 1000000;
 					if (fm_playing()) fm_toggle();
 					backlight(1);
-					screen = S_APP; app_id = A_CALL; cl_call_draw();
+					ui_enter_app_view(A_CALL); cl_call_draw();
 					here = 1;
 				}
 				break;
 			case 'P': if (!rv.tx && ui_setting(SET_DREPLY)->v == 0) radio_call_signal(from, 'Q'); break;	// a radio check (WaveX 1.4's): answered by itself, quietly (1.5: if DMR replies is on)
 			case 'Q':
-				if (from == cl_check_id) { char w[80], *q = put_caller(w, from, 0); put_s(q, " answered"); toast(w); cl_check_id = 0; }
+				if (from == cl_check_id) { char w[80], *q = put_caller(w, from, 0); put_s(q, " answered"); ui_toast(w); cl_check_id = 0; }
 				break;
 			case 'L': {					// a call alert: a banner and the ring, like a missed call
 				if (cl_state == CL_IN && from == cl_peer) { cl_ring_at = 0; break; }	// 1.7: a WaveX call's ring going on
@@ -441,7 +464,7 @@ static void call_tick(uint32_t ms)
 				gfx_icon(15, 13, icons_small[IC_PHONE], ICON_SMALL, C_WHITE, C_GREEN);
 				gfx_text(&f_tiny, 46, 15, "CALL ALERT", C_DIM, C_GROUP);
 				text_fit(&f_small, 14, 38, w + 16, C_TEXT, C_GROUP, SAFE_W - 14);
-				active_toast.remaining_ms = 5000;
+				ui_overlay_hold(5000);
 				cl_recent(from, 2, 0);
 				ring_sound(0);
 				break;
@@ -456,7 +479,7 @@ static void call_tick(uint32_t ms)
 			}
 		}
 	}
-	if (cl_check_id && (cl_check_ms += ms) > 6000) { char w[80], *q = put_caller(w, cl_check_id, 0); put_s(q, ": no answer"); toast(w); cl_check_id = 0; }
+	if (cl_check_id && (cl_check_ms += ms) > 6000) { char w[80], *q = put_caller(w, cl_check_id, 0); put_s(q, ": no answer"); ui_toast(w); cl_check_id = 0; }
 	if (!in_call() && cl_state != CL_END) return;
 	cl_ms += ms; cl_ring_ms += (int)ms;
 	if (cl_state == CL_END) { if (cl_ms > 1500) { cl_state = CL_DIAL; if (here) call_draw(); } return; }
@@ -476,3 +499,6 @@ static void call_tick(uint32_t ms)
 		if (cl_ms / 1000 != last_s || rv.rx != last_rx) { last_s = cl_ms / 1000; last_rx = rv.rx; cl_status(); }
 	}
 }
+
+void call_dial_recent(uint32_t id) { open_app(A_CALL); cl_num = id; cl_dial(id); }
+void call_log_missed(uint32_t id) { cl_recent(id, 2, 0); }

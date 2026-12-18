@@ -9,6 +9,8 @@
 #include "monitors.h"
 #include "chrome.h"
 #include "channel_views.h"
+#include "call_view.h"
+#include "sstv_view.h"
 #include "morse.h"
 #include "clock.h"
 #include "draw.h"
@@ -153,7 +155,6 @@ void ui_pc_note(const char *what, uint32_t done, uint32_t total, int fin)
 static void home_draw(void) { home_render(&home_entry); }
 static void home_freq(void) { home_draw_frequency(&home_entry); }
 
-static void call_open(void);
 
 // The web demo's "try this" buttons: open an app by its place in the list (dock: NAPPS + 0..3), -1 home
 #if defined(WASM) || !defined(__csky__)	// (the website, and the PC simulator's tests)
@@ -298,7 +299,7 @@ void ui_key_raw(int k)
 // 1.7: a thin bar at the right of a list that has more rows than the screen shows: how long the list is and where in it
 // the rows on screen are (there was nothing to say that DMR & digital has 17 rows below its first five). Each pixel
 // painted once (issue #74)
-static void app_leave(void);
+
 
 // ---- scan ----
 static void scan_draw_part(int full)
@@ -757,108 +758,6 @@ static uint8_t chat_from_ct; static void chats_with(uint32_t peer, int group);	/
 #include "legacy/chats.inc"	// DMR chats, by person or talk group (PR #162, David Arroyo)
 #include "ssdv.h"
 
-// ---- SSTV. The picture (sstv.c) is drawn line by line as it comes, 220 x 176 below the title; it isn't kept
-// in RAM (there is no room), so it stays only while this app is open. Its frequency is kept in saved.x[60..63]
-// (u32 Hz, 0: the default 145.800, the ISS). Digits type another one ("4340" or "434*0" = 434.000), OK keeps it.
-// 1.5: # opens the send page (sstvtx.inc): a picture sent on this frequency
-#define SSTV_Y 52
-static char sstv_buf[12]; static int sstv_typing, sstv_fresh;
-static uint8_t sx_on;			// 1.5: the send page is up (sstvtx.inc)
-static void sx_open(void); static int sx_key(int k); static void sx_draw(int full);
-static uint32_t sstv_hz(void)
-{
-	uint32_t v; memcpy(&v, &saved.x[60], 4);
-	return v >= 16000000 && v <= rf_rx_max() ? v : 145800000u;
-}
-void sstv_row(const uint16_t *px, int y0, int y1)	// (sstv.c) rows of the picture, straight to the panel
-{
-	if (y0 >= 0 && y1 <= SSTV_H) net_sstv_row(px, y0, y1);	// the computer's page too (Network on the cable)
-	if (screen != S_APP || app_id != A_SSTV || sx_on || y0 < 0 || y1 > SSTV_H) return;
-	disp_window(SAFE_X, SAFE_Y + SSTV_Y + y0, SSTV_W, y1 - y0);
-	for (int y = y0; y < y1; y++) disp_push(px, SSTV_W);
-}
-static void sstv_status(void)		// below the picture: the mode and progress, the frequency or the typing
-{
-	char t[80], *p;
-	if (sx_on) return;			// (1.5: the send page has that place)
-	gfx_fill(0, SSTV_Y + SSTV_H, SAFE_W, 277 - SSTV_Y - SSTV_H, C_BG);
-	if (sstv_typing) {
-		p = put_s(t, sstv_buf); put_s(p, "_ MHz");
-		gfx_text_c(&f_med, SAFE_W / 2, 236, t, C_TEXT, C_BG);
-		gfx_text_c(&f_tiny, SAFE_W / 2, 262, "*: point  OK: keep  Back: erase", C_DIM, C_BG);
-		return;
-	}
-	if (sstv_busy()) { p = put_s(t, sstv_mode()); p = put_s(p, "  "); p = put_u(p, (uint32_t)sstv_pct(), 1, ' '); put_s(p, "%"); }
-	else if (sstv_mode()[0]) { p = put_s(t, sstv_mode()); p = put_s(p, "  pictures "); put_u(p, sstv_count(), 1, ' '); }
-	else put_s(t, "Waiting for a picture");
-	gfx_text_c(&f_small, SAFE_W / 2, 236, t, sstv_busy() ? C_GREEN : C_TEXT, C_BG);
-	p = put_freq(t, rv.hz, 4); put_s(p, " MHz   0-9: frequency");
-	gfx_text_c(&f_tiny, SAFE_W / 2, 262, t, C_DIM, C_BG);
-}
-static void sstv_draw(void)
-{
-	if (sx_on) { sx_draw(0); return; }	// 1.5
-	if (sstv_fresh) {			// on opening: the whole page (the picture area too)
-		sstv_fresh = 0;
-		app_title("SSTV");
-		gfx_fill(0, SSTV_Y, SSTV_W, SSTV_H, RGB(0, 0, 0));
-		gfx_text_c(&f_small, SAFE_W / 2, SSTV_Y + 70, "The picture shows here", C_DIM, RGB(0, 0, 0));
-		gfx_text_c(&f_tiny, SAFE_W / 2, SSTV_Y + 96, "Martin, Scottie, PD, Robot, SC2, B&W", C_DIM, RGB(0, 0, 0));
-	} else {				// later (a toast gone): all but the picture
-		gfx_fill(0, 0, SAFE_W, SSTV_Y, C_BG); status_bar();
-		gfx_text_c(&f_big, SAFE_W / 2, 19, "SSTV", C_TEXT, C_BG);
-		gfx_fill(0, 277, SAFE_W, SAFE_H - 277, C_BG);
-	}
-	gfx_text_c(&f_tiny, SAFE_W / 2, 282, "#: send a picture", C_DIM, C_BG);	// 1.5
-	sstv_status();
-}
-static uint8_t st_moved, st_pv; static int st_pz, st_pi; static uint32_t st_ph;	// (bug 29) where the radio was
-static void sstv_restore(void)	// leaving SSTV: back to the channel or VFO it was on (it stayed on the VFO at 145.800)
-{
-	if (!st_moved) return;
-	st_moved = 0;
-	if (rf.hz != sstv_hz()) return;	// tuned elsewhere meanwhile: left there
-	if (st_pv) radio_vfo(st_ph); else radio_select(st_pz, st_pi);
-}
-static void sstv_open(void)
-{
-	sstv_typing = 0; sstv_fresh = 1; sx_on = 0;
-	if (!st_moved) { st_moved = 1; st_pv = (uint8_t)radio_is_vfo(); st_pz = radio_zone(); st_pi = radio_index(); st_ph = rv.hz; }
-	vfo_clean();
-	radio_vfo(sstv_hz());
-	radio_force_fm(1);			// (EA7JRS: FM whatever the VFO's mode, no dual watch or scan)
-	sstv_reset();
-	radio_decoders(DEC_SSTV);
-}
-static int sstv_key(int k)		// 1: the key was taken (the typed frequency)
-{
-	int n = (int)strlen(sstv_buf);
-	if (sx_on) return sx_key(k);		// 1.5: the send page
-	if (!sstv_typing) {
-		if (k == K_HASH) { sx_open(); return 1; }	// 1.5
-		if (k < K_0 || k > K_9) return 0;
-		sstv_typing = 1; sstv_buf[0] = 0; n = 0;
-	}
-	if (k >= K_0 && k <= K_9) { if (n < 10) { sstv_buf[n] = (char)('0' + k - K_0); sstv_buf[n + 1] = 0; } }
-	else if (k == K_STAR) { int dot = 0; for (int i = 0; i < n; i++) dot |= sstv_buf[i] == '.'; if (!dot && n && n < 10) { sstv_buf[n] = '.'; sstv_buf[n + 1] = 0; } }
-	else if (k == K_BACK) { if (n) sstv_buf[n - 1] = 0; else sstv_typing = 0; }
-	else if (k == K_OK) {
-		uint32_t hz = n ? ui_parse_mhz(sstv_buf) : 0;
-		if (n && (hz < 16000000 || hz > rf_rx_max())) { toast("Out of the radio's range"); return 1; }
-		sstv_typing = 0;
-		memcpy(&saved.x[60], &hz, 4); settings_dirty();
-		vfo_clean();
-		radio_vfo(sstv_hz());
-		sstv_status();
-		toast(n ? "Frequency kept" : "Back to 145.800");
-		return 1;
-	}
-	else return 1;
-	sstv_status();
-	return 1;
-}
-#include "legacy/sstvtx.inc"	// 1.5: the send page
-
 static void app_draw(void)
 {
 	if (ui_app_draw(app_id, &active_list)) return;
@@ -903,13 +802,23 @@ static void app_draw(void)
 }
 
 void ui_switch_app_view(ui_app_t app) { app_id = app; }
+void ui_enter_app_view(ui_app_t app) { screen = S_APP; app_id = app; }
+
+void ui_prepare_call_interrupt(void)
+{
+	if (screen != S_APP) return;
+	radio_decoders(0);
+	if (app_id == A_SCOPE || app_id == A_HUNT) scope_stop();
+	if (app_id == A_TEXT) radio_text_listen(0);
+}
+
 
 void open_app(ui_app_t id)
 {
 	fm_reset_view(); msg_from = 0;	// (EA7JRS: MESSAGES sets it again after)
 	if (screen == S_APP && app_id == A_GW && id != A_GW) gw_leave();
 	if (screen == S_APP && app_id == A_SSDV && id != A_SSDV) ssdv_leave();
-	if (screen == S_APP && app_id == A_SSTV && id != A_SSTV) { radio_decoders(0); radio_force_fm(0); sstv_restore(); }	// (EA7JRS)
+	if (screen == S_APP && app_id == A_SSTV && id != A_SSTV) { radio_decoders(0); sstv_leave(); }	// (EA7JRS)
 	screen = S_APP;
 	app_id = id;
 	if (id == A_CHANNELS) channels_open(radio_zone());
@@ -957,10 +866,10 @@ static void sk2_action(void)		// Settings > SK2 key
 	default: fm_button(); return;
 	}
 }
-static void app_leave(void)
+void ui_leave_app(void)
 {
 	radio_decoders(0);
-	if (app_id == A_SSTV) { radio_force_fm(0); sstv_restore(); }	// (EA7JRS)
+	if (app_id == A_SSTV) { sstv_leave(); }	// (EA7JRS)
 	if (app_id == A_APRS) aprs_restore();	// 1.1.3
 	if (app_id == A_PAGER) pager_restore();	// 1.2
 	if (app_id == A_SSDV) ssdv_leave();	// APRS+ (EA7JRS)
@@ -969,7 +878,6 @@ static void app_leave(void)
 	if (app_id == A_TEXT) radio_text_listen(0);
 	screen = S_APPS; apps_draw();
 }
-#include "legacy/calls.inc"
 
 static void app_key(int k)
 {
@@ -1019,7 +927,7 @@ static void app_key(int k)
 		if (app_id == A_SSDV || app_id == A_SSTV) { images_back(app_id); return; }	// EA7JRS (PR #123): back to IMAGES
 		if (app_id == A_NET) { open_app(A_TOOLS); return; }
 		if (app_id == A_CHANNELS && zone_count() > 1) { open_app(A_ZONES); return; }
-		app_leave(); return;
+		ui_leave_app(); return;
 	}
 	if (ui_app_key(app_id, &active_list, k)) return;
 	switch (app_id) {
@@ -1068,7 +976,7 @@ static void app_key(int k)
 			if (i < n) { if (i != radio_index()) radio_select(z, i); screen = S_HOME; home_draw(); return; }
 			int was = vfo_clean(); radio_vfo(hz); screen = S_HOME; home_draw(); vfo_clean_note(was); return;
 		}
-		if (k == K_HASH && active_list.count && recent[active_list.selected].src) { uint32_t id = recent[active_list.selected].src; open_app(A_CALL); cl_num = id; cl_dial(id); return; }
+		if (k == K_HASH && active_list.count && recent[active_list.selected].src) { uint32_t id = recent[active_list.selected].src; call_dial_recent(id); return; }
 		if (list_key(&active_list, k)) list_hint(&active_list, recent_hint());
 		break;
 	case A_CONTACTS: contacts_key(k); break;
@@ -1687,7 +1595,7 @@ static void missed_call_tick(void)
 			pc_wait = 0;
 			if (missed_calls < 99) missed_calls++;
 			led_unread |= 8; page_wake = 1;
-			cl_recent(pc_src, 2, 0);
+			call_log_missed(pc_src);
 			if (screen == S_HOME) status_bar();	// (first: the banner goes over its top)
 			if (screen != S_PIN && screen != S_PC) {
 				char w[80], *q = put_s(w, "From "); q = put_caller(q, pc_src, 0); q = put_s(q, "   "); time_text(q);
