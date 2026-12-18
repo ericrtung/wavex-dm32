@@ -74,9 +74,16 @@ void home_name(void)
 void home_draw_frequency(const ui_home_entry_t *entry)
 {
 	char t[80];
-	if (entry->channel[0]) {		// 1.1.3: typing a channel number: "CH" small, the digits big (the frequency font is digits only)
-		int x = 44 + gfx_text_w(&f_freq, entry->channel);
-		gfx_item_t it[3] = { { &f_small, 12, FREQ_Y + 18, C_DIM, "CH" }, { &f_freq, 44, FREQ_Y, C_CYAN, entry->channel }, { &f_tiny, (int16_t)(x + 8), FREQ_Y + 21, C_DIM, "OK: go  *: MHz" } };
+	if (entry->channel[0]) {
+		int n = (int)strlen(entry->channel);
+		for (int i = 0; i < 3; i++) t[i] = i < n ? entry->channel[i] : '-';
+		t[3] = 0;
+		int16_t label_x = (int16_t)(12 + gfx_text_w(&f_freq, t) + 8);
+		gfx_item_t it[3] = {
+			{ &f_freq, 12, FREQ_Y, C_CYAN, t },
+			{ &f_tiny, label_x, FREQ_Y + 4, C_DIM, "Channel #" },
+			{ &f_tiny, label_x, FREQ_Y + f_freq.asc - f_tiny.asc, C_DIM, "OK: Go / *: MHz" },
+		};
 		gfx_text_panel(10, FREQ_Y, 206, 46, C_CARD, it, 3);
 		return;
 	} else if (entry->frequency[0]) {		// typing: "146.5--" with dashes for the digits still to come

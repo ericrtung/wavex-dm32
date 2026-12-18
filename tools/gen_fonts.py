@@ -28,7 +28,7 @@ def build(name, path, px, chars, feat=None):
     h = asc + desc
     glyphs, data = [], bytearray()
     for ch in chars:
-        kw = {"features": feat} if feat and ch not in " -" else {}	# (1.7: the minus and the space as drawn: "-70 dBm")
+        kw = {"features": ["tnum"]} if ch in "-0123456789" else {}	# every font keeps integer value characters on a mono advance
         adv = round(font.getlength(ch, **kw))
         box = font.getbbox(ch, **kw) if ch != " " else (0, 0, 0, 0)
         x0, x1 = min(0, box[0]), max(adv, box[2])
